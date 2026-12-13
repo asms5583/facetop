@@ -9,17 +9,51 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+
+      # The ubuntu-latest image already ships an Android SDK and sets ANDROID_HOME.
+      # No setup action is used here: android-actions/setup-android@v3 fails on this
+      # image with "Failed to find package 'tools'", because sdkmanager no longer
+      # publishes a package by that name.
+      - name: Install the SDK packages this project pins
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n 1)
+          echo "using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
+
+      # app/build.gradle.kts signs every build with the key at ~/.fbc5/keys/debug.keystore.
+      # That key is private and is never in the repository, so CI creates a throwaway one.
+      # An APK built here therefore installs over nothing: it is a build check, not a
+      # release for the phone. Builds for the phone must use the real key.
+      - name: Create a throwaway CI signing key
+        run: |
+          mkdir -p "$HOME/.fbc5/keys"
+          if [ ! -f "$HOME/.fbc5/keys/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.fbc5/keys/debug.keystore" \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=CI, OU=CI, O=CI, L=CI, ST=CI, C=EG"
+          fi
+          {
+            echo "### Build check only"
+            echo ""
+            echo "This APK is signed with a throwaway CI key. It will not install over the FaceTop build on the phone."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
+
       - uses: actions/upload-artifact@v4
         with:
-          name: FBClean5-apk
+          name: facetop-ci-debug-apk
           path: app/build/outputs/apk/debug/*.apk
