@@ -1,0 +1,1188 @@
+package com.ahmed.fbclean5
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebChromeClient
+import android.webkit.WebViewClient
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import java.io.ByteArrayInputStream
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    // Read on first use, not at start: the first paint does not wait for the page's scripts.
+    private val cleanJs: String by lazy { assets.open("clean.js").bufferedReader().use { it.readText() } }
+    private val harvestJs: String by lazy { assets.open("harvest.js").bufferedReader().use { it.readText() } }
+    private lateinit var sp: SharedPreferences
+
+    companion object {
+        /** Built the screen / the page's process died / went to the background, in this process. */
+        @Volatile private var createN = 0
+        @Volatile private var rendN = 0
+        @Volatile private var bgN = 0
+        /** Documents started and finished, and the navigations we start, by the place that starts them. */
+        @Volatile private var loadN = 0
+        @Volatile private var finN = 0
+        @Volatile private var homeN = 0
+        @Volatile private var reloadMenuN = 0
+        @Volatile private var reloadPanelN = 0
+        @Volatile private var reloadResumeN = 0
+        @Volatile private var reloadSettingsN = 0
+        /** Page dialogs the WebView showed (a beforeunload guard is one). */
+        @Volatile private var dialogN = 0
+        @Volatile private var dialogKind = "-"
+        @Volatile private var panelAtResume = 0
+
+        /**
+         * Who replaced the document. A main-frame request is the only thing a new document must
+         * pass, so it is counted on its own; `same` says the URL was the one already loaded (a
+         * restore or a reload, not a navigation), and `cache` classifies the request header as the
+         * weak reload hint it is. The rest counts what the page itself did: a navigation it started,
+         * whether it was told it was leaving, and whether Chrome froze it.
+         */
+        @Volatile private var docReqN = 0
+        @Volatile private var sameReqN = 0
+        @Volatile private var reqClass = "-"
+        @Volatile private var reqMethod = "-"
+        @Volatile private var reqGesture = -1
+        @Volatile private var reqRedirect = -1
+        @Volatile private var lastDocReqAt = 0L
+        @Volatile private var reqsAtLastDoc = 0
+        @Volatile private var histN = 0
+        @Volatile private var histReload = -1
+        @Volatile private var histClass = "-"
+        @Volatile private var docReqCache = "-"
+        @Volatile private var commitN = 0
+        @Volatile private var httpErrN = 0
+        @Volatile private var trimLevel = 0
+        @Volatile private var trimN = 0
+        @Volatile private var docSeenN = 0
+        @Volatile private var pageJsN = 0
+        @Volatile private var byePhN = 0
+        @Volatile private var byeUlN = 0
+        @Volatile private var byeBuN = 0
+        @Volatile private var frzN = 0
+        @Volatile private var rsN = 0
+        /** The page's own history moves: pushState, replaceState, back, go, forward. */
+        @Volatile private var hpN = 0
+        @Volatile private var hrN = 0
+        @Volatile private var hbN = 0
+        @Volatile private var hgN = 0
+        @Volatile private var hfN = 0
+        /** The page's own beforeunload guard: how often it asked, and what we did with the answer. */
+        @Volatile private var jsrN = 0
+        @Volatile private var jsrState = "none"   // none | default
+    }
+
+    /**
+     * Compress the next download. On for every pick, because that is how he wants it now; the row at
+     * the end of the quality list shows the tick and one tap takes it off for this download only.
+     */
+    private var compressNext = true
+    /** True while the screen is in front; a rebuild asked for in the background waits for it. */
+    private var resumed = false
+    /** When the last back press on the feed happened: the second one leaves the app. */
+    private var lastBack = 0L
+    private var pendingRebuildUrl: String? = null
+    /** clean.js installs once per document, so it is not sent again for an in-page navigation. */
+    private var cleanInjected = false
+
+    private var fullscreenLossN = 0
+    /** elapsedRealtime of the last onPageFinished, so the report can say how old the document is. */
+    private var lastFinishAt = 0L
+    /** A document is on its way and has not finished: the state the automatic retry must not reload in. */
+    private var loadingNow = false
+    /** The history list as it stood at the last visited-history event: size and index say whether
+     *  the entry was a new navigation, a reload, or a walk back/forward through entries we already had. */
+    private var histDir = "-"
+    private var histIdx = -1
+    private var histSize = 0
+    /**
+     * The frame that was on screen when he left, shown over the WebView for the moment a return spends
+     * repainting. The black is that moment: the WebView has no frame of its own until the document
+     * commits, so it paints its dark background. This covers the gap with the picture he was already
+     * looking at, and comes off on the first commit, on a touch, or after 1.2 s - whichever is first.
+     */
+    private var curtain: android.widget.ImageView? = null
+    private var curtainShot: Bitmap? = null
+    private var resumedAt = 0L
+    /** load/fin/document age at our own events, so the report can say what moved around them. */
+    private var atPause = "-"
+
+    private var atResume = "-"
+    private var atNav = "-"
+    private var customView: View? = null
+    private var customCb: WebChromeClient.CustomViewCallback? = null
+
+    private fun enterFullscreen(view: View, cb: WebChromeClient.CustomViewCallback) {
+        if (customView != null) { cb.onCustomViewHidden(); return }
+        customView = view
+        customCb = cb
+        (window.decorView as FrameLayout).addView(
+            view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.also {
+                it.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // WebView does not rotate by itself: landscape clips go to landscape, vertical ones stay upright.
+        web.evaluateJavascript(
+            "(function(){var vs=document.querySelectorAll('video'),b=null;" +
+            "for(var i=0;i<vs.length;i++){var v=vs[i];if(!v.videoWidth)continue;" +
+            "if(!b||(!v.paused&&b.paused))b=v;}" +
+            "return b?(b.videoWidth>b.videoHeight?'L':'P'):'?';})()"
+        ) { res ->
+            if (customView === view && (res ?: "").contains("L")) {
+                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+    }
+
+    private fun exitFullscreen(notifyRenderer: Boolean = true) {
+        val v = customView ?: return
+        (window.decorView as FrameLayout).removeView(v)
+        customView = null
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val cb = customCb
+        customCb = null
+        if (notifyRenderer) cb?.onCustomViewHidden()
+    }
+
+    private val allowedHosts = listOf("facebook.com", "fb.com", "fbcdn.net", "fbsbx.com")
+
+    private var onReelNow = false
+
+    // Recovery surface for a blank or failed page (white screen with no way out).
+    private var errPanel: LinearLayout? = null
+    private lateinit var frame: android.widget.FrameLayout
+    private var lastUrl: String? = null
+    /**
+     * host + path of the current document, kept on the UI thread so `shouldInterceptRequest` can
+     * compare against it. That callback runs on an interception thread, where touching the WebView at
+     * all is not allowed. host + path and not the whole URL: a reload keeps both, and a redirect hop
+     * cannot change the answer.
+     */
+    @Volatile private var pageKey: String? = null
+
+    /** host + path only, so query strings and an m./www. swap do not read as a different document. */
+    private fun keyOf(url: String?): String? {
+        if (url == null) return null
+        return try {
+            val u = android.net.Uri.parse(url)
+            (u.host ?: "") + (u.path ?: "")
+        } catch (_: Exception) { null }
+    }
+
+    /** The report never carries a URL: only whether it is the same path as now, or another one. */
+    private fun classOf(key: String?): String {
+        if (key == null) return "-"
+        return if (key == pageKey) "same" else "diff"
+    }
+    private var lastPick = ""
+
+    // Which post was on screen, and how this launch got here. The report line carries both so a
+    // "came back to the top" report says why instead of needing a guess.
+    private var returnMode = "normal"      // normal | activity | renderer
+    @Volatile private var restoreState = "na"   // na | pending | ok | moved | miss | none | resume/<same>|fallback|skipped
+    private var lastRendererLossAt = 0L   // elapsedRealtime of the last renderer loss, 0 = never
+    private var lastRetryAt = 0L          // elapsedRealtime of the last automatic retry
+    private var restoreAnchor = ""
+
+    /** The saved place as a JSON list; a 1.4 install only has the single link, which still works. */
+    private fun savedAnchors(): String {
+        val j = sp.getString("aJson", "") ?: ""
+        if (j.isNotEmpty()) return j
+        val k = sp.getString("aKey", "") ?: ""
+        if (k.isEmpty()) return ""
+        return JSONArray().put(JSONObject().put("k", k).put("f", "").put("off", sp.getInt("aOff", 0))).toString()
+    }
+    private var restorePending = false
+    // One restore per return from another app, on the feed only: the page can refresh itself while he
+    // is away and drop him at the top. Armed on resume, fired once the document has finished (or, if
+    // it never does, shortly after the return), then never again until the next return.
+    private var restoreOnResume = false
+
+    /** The one resume restore: the saved post, else the saved place, else nothing. Runs once. */
+    private fun fireResumeRestore() {
+        if (!restoreOnResume) return
+        restoreOnResume = false
+        val a = savedAnchors()
+        if (a.isEmpty()) return
+        restoreState = "resume/pending"
+        val json = JSONObject.quote(a)
+        val y = sp.getInt("aY", 0)
+        val h = sp.getInt("aH", 0)
+        try {
+            web.evaluateJavascript("window.__fbcRestoreResume&&window.__fbcRestoreResume(JSON.parse($json),$y,$h);", null)
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Arm the resume restore after a real return, and fire it even if no document finishes: a page
+     * that only scrolled itself back to the top never reports a new document.
+     */
+    private fun armResumeRestore() {
+        if (restorePending || customView != null) return
+        if (savedAnchors().isEmpty()) return
+        restoreOnResume = true
+        val h = web.handler ?: return
+        h.postDelayed({ if (restoreOnResume && !loadingNow) fireResumeRestore() }, 1200)
+        h.postDelayed({ fireResumeRestore() }, 4500)
+    }
+
+    private fun bumpText(d: Int) {
+        val key = if (onReelNow) "rtext" else "text"
+        val v = (sp.getInt(key, 100) + d).coerceIn(50, 300)
+        sp.edit().putInt(key, v).apply()
+        web.settings.textZoom = v
+        android.widget.Toast.makeText(this, (if (onReelNow) "Reels " else "") + "text $v%", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    inner class Bridge {
+        @JavascriptInterface
+        fun reps(json: String) {
+            try { Manifests.add(json) } catch (_: Exception) {}
+        }
+
+        /**
+         * The three topmost posts on screen as JSON [{k: link, f: text fingerprint, off: px}], pushed
+         * by clean.js on scroll. Stored so a rebuilt page can come back to the same post, or to the
+         * one beside it when that post is not served again. Anything that is not a short list of
+         * small objects is dropped: the bridge can be called by any frame.
+         */
+        @JavascriptInterface
+        fun anchors(json: String) {
+            try {
+                if (json.length > 3000) return
+                val arr = JSONArray(json)
+                if (arr.length() !in 1..3) return
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    if (o.optString("k").isEmpty() && o.optString("f").isEmpty()) return
+                    o.optInt("off", 0)
+                }
+                sp.edit().putString("aJson", arr.toString()).apply()
+            } catch (_: Exception) {}
+        }
+
+        /**
+         * Where the feed was scrolled to, in pixels, with the height of the list at that moment, so a
+         * return that cannot find the post itself can still land near it. Two numbers, range-checked:
+         * the bridge can be called by any frame.
+         */
+        @JavascriptInterface
+        fun pos(y: Int, h: Int) {
+            if (y < 0 || y > 400000 || h < 0 || h > 400000) return
+            sp.edit().putInt("aY", y).putInt("aH", h).apply()
+        }
+
+        /** How the position restore ended, for the report line. */
+        @JavascriptInterface
+        fun restored(status: String) {
+            restoreState = status
+        }
+
+        /**
+         * Page-side events for the report, as one word each: a navigation the page started (`js`),
+         * the leave handlers firing (`ph`/`ul`/`bu`), Chrome freezing or resuming it (`fz`/`rs`), and
+         * a document announcing itself when clean.js installs (`doc`). The bridge can be called by
+         * any frame, so the word list is fixed, long input is dropped, and nothing is stored but a
+         * counter.
+         */
+        @JavascriptInterface
+        fun ev(kind: String) {
+            if (kind.length > 4) return
+            when (kind) {
+                "doc" -> docSeenN++
+                "js" -> pageJsN++
+                "ph" -> byePhN++
+                "ul" -> byeUlN++
+                "bu" -> byeBuN++
+                "fz" -> frzN++
+                "rs" -> rsN++
+                "hp" -> hpN++
+                "hr" -> hrN++
+                "hb" -> hbN++
+                "hg" -> hgN++
+                "hf" -> hfN++
+            }
+        }
+
+        @JavascriptInterface
+        fun reel(on: Boolean) {
+            runOnUiThread {
+                onReelNow = on
+                web.settings.textZoom = if (on) sp.getInt("rtext", 100) else sp.getInt("text", 100)
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        sp = getSharedPreferences("s", MODE_PRIVATE)
+        createN++
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        frame = android.widget.FrameLayout(this)
+        // Same dark surface as the window: nothing white shows while a page is being rebuilt.
+        frame.setBackgroundColor(0xFF18191A.toInt())
+        web = buildWeb()
+        frame.addView(web, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val err = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(0xFFFFFFFF.toInt())
+            visibility = View.GONE
+            setPadding(48, 48, 48, 48)
+            addView(TextView(this@MainActivity).apply {
+                text = "الصفحة ما ظهرتش"
+                textSize = 17f
+                setTextColor(0xFF333333.toInt())
+                gravity = android.view.Gravity.CENTER
+            })
+            addView(Button(this@MainActivity).apply {
+                text = "إعادة المحاولة"
+                setOnClickListener { reloadPanelN++; atNav = snap(); web.reload() }
+            })
+            addView(Button(this@MainActivity).apply {
+                text = "الرئيسية"
+                setOnClickListener { homeN++; atNav = snap(); web.loadUrl(Cfg.HOME) }
+            })
+        }
+        errPanel = err
+        frame.addView(err, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val d = resources.displayMetrics.density
+        val fab = TextView(this).apply {
+            text = "⋯"; textSize = 22f; setTextColor(0xFFFFFFFF.toInt()); gravity = android.view.Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setItems(Menu.labels) { _, i ->
+                        when (Menu.actionFor(i)) {
+                            MenuAction.PICK_VIDEO -> pickVideo()
+                            MenuAction.SETTINGS -> showSettings()
+                            MenuAction.RELOAD -> { reloadMenuN++; atNav = snap(); web.reload() }
+                            MenuAction.REPORT -> copyReport()
+                        }
+                    }.show()
+            }
+        }
+        val lp = android.widget.FrameLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt(), android.view.Gravity.BOTTOM or android.view.Gravity.START)
+        lp.setMargins((8 * d).toInt(), 0, 0, (14 * d).toInt())
+        frame.addView(fab, lp)
+        setContentView(root)
+
+        CookieManager.getInstance().setAcceptCookie(true)
+
+
+        // Coming back from another app (for example after sharing to WhatsApp) must not restart on
+        // the feed. When Android has to recreate the activity it keeps the saved state, so restore
+        // the page and its history instead of loading the home page again.
+        restoreAnchor = savedAnchors()
+        val bgAt = sp.getLong("bgAt", 0L)
+        val away = if (bgAt > 0) System.currentTimeMillis() - bgAt else Long.MAX_VALUE
+        if (savedInstanceState != null && savedInstanceState.containsKey("fbcUrl")) {
+            // Same process, the screen was rebuilt: put the page and its history back, and clean.js
+            // puts the reader back on the post he was reading.
+            returnMode = "activity"
+            restorePending = restoreAnchor.isNotEmpty()
+            web.restoreState(savedInstanceState)
+            if (web.url == null) web.loadUrl(savedInstanceState.getString("fbcUrl") ?: Cfg.HOME)
+        } else if (bgAt > 0 && away < 10 * 60 * 1000) {
+            // He was in another app and the process did not survive: there is no page to keep, so
+            // it loads again, but the saved post still brings him back to where he was.
+            returnMode = "cold"
+            restorePending = restoreAnchor.isNotEmpty()
+            homeN++
+            web.loadUrl(Cfg.HOME)
+        } else {
+            homeN++
+            web.loadUrl(Cfg.HOME)
+        }
+    }
+
+    // A WebView with all of the app's wiring. Called at start and again if the page's process is
+    // killed under memory pressure, so the page comes back instead of the whole app going down.
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun buildWeb(): WebView {
+        val w = WebView(this)
+        // Keep the page alive while another app is in front. Without this the WebView can be dropped
+        // in the background and has to load the page again on return (the white screen followed by
+        // the Facebook logo after sharing a post to WhatsApp).
+        w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        // Same colour as the window, so the moment before the page paints is dark, not white.
+        w.setBackgroundColor(0xFF18191A.toInt())
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        with(w.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            userAgentString = Cfg.UA
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            useWideViewPort = true
+            textZoom = sp.getInt("text", 100)
+            // Pinned so a WebView or OS default change cannot quietly widen what the page can reach.
+            // Downloads go through MediaStore content URIs, so nothing here needs file access.
+            allowFileAccess = false
+            allowContentAccess = true
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            if (Build.VERSION.SDK_INT >= 26) safeBrowsingEnabled = true
+        }
+        w.settings.setGeolocationEnabled(false)
+        w.addJavascriptInterface(Bridge(), "FBC")
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterFullscreen(view, callback)
+            override fun onHideCustomView() = exitFullscreen()
+            // Counted only, never answered here: super returns false, so the WebView shows its own
+            // dialog exactly as it did before. The count is what tells the report that a page dialog
+            // (a beforeunload guard is one) stood between a navigation and the screen.
+            override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+                dialogN++; dialogKind = "alert"
+                return super.onJsAlert(view, url, message, result)
+            }
+            override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+                dialogN++; dialogKind = "confirm"
+                return super.onJsConfirm(view, url, message, result)
+            }
+            override fun onJsBeforeUnload(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
+                // Counted, never taken over. Returning false leaves the answer with the WebView, which
+                // is what keeps a share going: when we took the dialog over, a navigation carrying an
+                // intent:// for WhatsApp was held and never delivered after "leave", so the share
+                // stopped working altogether. The count still tells the report that the page guarded
+                // an unsaved draft, which is the moment the black starts.
+                jsrN++
+                jsrState = "default"
+                return false
+            }
+            override fun onJsPrompt(
+                view: WebView, url: String, message: String, defaultValue: String, result: JsPromptResult
+            ): Boolean {
+                dialogN++; dialogKind = "prompt"
+                return super.onJsPrompt(view, url, message, defaultValue, result)
+            }
+        }
+        w.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                loadN++
+                maybeCurtain()
+                loadingNow = true
+                hideError()
+                cleanInjected = false
+                if (url != null) { lastUrl = url; pageKey = keyOf(url) }
+                view.evaluateJavascript(harvestJs, null)
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                // -3 is an aborted load (a redirect or the user moving on), not a failure.
+                // Only the errors that mean Facebook cannot be reached. A failed redirect during
+                // Facebook's own start used to put the panel over a page that was about to load.
+                if (request.isForMainFrame && Errs.isConnectionError(error.errorCode)) showError()
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                // The one callback that says whether a navigation was a reload, and it arrives even
+                // when clean.js is not in the new document.
+                histN++
+                maybeCurtain()
+                histReload = if (isReload) 1 else 0
+                histClass = classOf(keyOf(url))
+                try {
+                    val list = view.copyBackForwardList()
+                    val idx = list.currentIndex
+                    val size = list.size
+                    histDir = when {
+                        isReload -> "reload"
+                        histSize > 0 && size == histSize && idx < histIdx -> "back"
+                        histSize > 0 && size == histSize && idx > histIdx -> "fwd"
+                        size > histSize -> "new"
+                        else -> "-"
+                    }
+                    histIdx = idx
+                    histSize = size
+                } catch (_: Exception) {}
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (request.isForMainFrame) {
+                    httpErrN++
+                    if (response.statusCode >= 400) showError()
+                }
+            }
+
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                commitN++
+                hideCurtain()
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                finN++
+                hideCurtain()
+                loadingNow = false
+                lastFinishAt = android.os.SystemClock.elapsedRealtime()
+                if (url != null) { lastUrl = url; pageKey = keyOf(url) }
+                view.evaluateJavascript(harvestJs, null)
+                view.evaluateJavascript("window.__fbcCfg=" + cfgJson() + ";", null)
+                if (!cleanInjected) { cleanInjected = true; view.evaluateJavascript(cleanJs, null) }
+                view.evaluateJavascript("window.__fbcScan&&window.__fbcScan();", null)
+                if (restorePending) {
+                    restorePending = false
+                    restoreOnResume = false   // the launch restore covers this one; never both
+                    restoreState = "pending"
+                    val json = JSONObject.quote(restoreAnchor)
+                    view.evaluateJavascript("window.__fbcRestore&&window.__fbcRestore(JSON.parse($json));", null)
+                } else if (restoreOnResume) {
+                    fireResumeRestore()
+                }
+            }
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                // Ad and tracker hosts are answered with an empty body before the page ever loads them.
+                // Only hosts that carry no page data are listed: Facebook serves the feed itself from
+                // facebook.com and fbcdn, so this removes tracking and third-party ad calls, not the
+                // feed. Anything blocked is counted for the report line.
+                val host = request.url.host ?: ""
+                reqN.incrementAndGet()
+                if (request.isForMainFrame) {
+                    // Nothing here may touch the WebView: this runs on an interception thread, not the
+                    // UI thread, and a WebView call from here crashes the app.
+                    try {
+                        docReqN++
+                        val k = keyOf(request.url.toString())
+                        reqClass = when {
+                            allowedHosts.none { host == it || host.endsWith(".$it") } -> "off"
+                            k != null && k == pageKey -> "same"
+                            else -> "diff"
+                        }
+                        if (reqClass == "same") sameReqN++
+                        reqMethod = request.method ?: "-"
+                        reqGesture = if (request.hasGesture()) 1 else 0
+                        reqRedirect = if (request.isRedirect()) 1 else 0
+                        lastDocReqAt = android.os.SystemClock.elapsedRealtime()
+                        reqsAtLastDoc = reqN.get()
+                        val cc = request.requestHeaders?.entries
+                            ?.firstOrNull { it.key.equals("Cache-Control", true) }?.value ?: ""
+                        docReqCache = when {
+                            cc.isEmpty() -> "none"
+                            cc.contains("max-age=0", true) || cc.contains("no-cache", true) -> "max0"
+                            else -> "norm"
+                        }
+                    } catch (_: Exception) {}
+                }
+                // Every host the page reaches for that is not Facebook's own. The block list can only
+                // ever match one of these, so the count and the first few names are what say whether
+                // it can do anything at all on this app.
+                if (host.isNotEmpty() && allowedHosts.none { host == it || host.endsWith(".$it") }) {
+                    synchronized(otherHosts) { if (otherHosts.size < 400) otherHosts.add(host) }
+                }
+                if (Block.isBlocked(host)) {
+                    blockedN.incrementAndGet()
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
+                Sniffer.offer(request.url.toString())
+                return null
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val host = request.url.host ?: return openExternal(request.url.toString())
+                if (allowedHosts.any { host == it || host.endsWith(".$it") }) return false
+                openExternal(request.url.toString())
+                return true
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // The page's process died (usually memory pressure). Returning true keeps the app
+                // alive; a fresh WebView is built and a page is loaded again - the same one, unless
+                // it was lost a moment ago, in which case the page itself may be the killer and the
+                // feed opens instead of reloading the same thing into the same death.
+                if (view !== web) return true
+                val back = runCatching { view.url }.getOrNull() ?: lastUrl
+                val now = android.os.SystemClock.elapsedRealtime()
+                val target = rendererRecoveryUrl(back, Cfg.HOME, lastRendererLossAt.takeIf { it > 0 }, now)
+                lastRendererLossAt = now
+                // Remove the native overlay as soon as the renderer is lost, even if the
+                // replacement page has to wait until resume. Do not call the dead renderer back.
+                if (customView != null) {
+                    exitFullscreen(notifyRenderer = false)
+                    fullscreenLossN++
+                }
+                rebuildWeb(target)
+                return true
+            }
+        }
+        w.setOnLongClickListener {
+            val h = w.hitTestResult
+            if (h.type == WebView.HitTestResult.IMAGE_TYPE ||
+                h.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+            ) {
+                h.extra?.let { askImage(it) }
+                true
+            } else false
+        }
+        return w
+    }
+
+    // Hosts that never carry page content live in Block.kt, with their own tests. These counters run
+    // on the interception threads, so they are atomic and the host set is synchronized.
+    private val blockedN = AtomicInteger(0)
+    private val reqN = AtomicInteger(0)
+    private val otherHosts = Collections.synchronizedSet(LinkedHashSet<String>())
+
+    private fun rebuildWeb(url: String) {
+        if (isFinishing || isDestroyed) return
+        rendN++
+        // The page's process died, so the page comes back fresh: remember the post that was on
+        // screen and put the reader back on it instead of the top of the feed.
+        returnMode = "renderer"
+        restoreAnchor = savedAnchors()
+        restorePending = restoreAnchor.isNotEmpty()
+        if (!resumed) {
+            // He is in another app: loading the whole feed now is work nobody sees, and the page
+            // would be loaded again the moment he comes back. Wait for the screen.
+            pendingRebuildUrl = url
+            return
+        }
+        try {
+            (web.parent as? ViewGroup)?.removeView(web)
+            web.destroy()
+        } catch (_: Exception) {}
+        val w = buildWeb()
+        web = w
+        frame.addView(w, 0, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        hideError()
+        w.loadUrl(url)
+    }
+
+    /** Open a link in whatever app handles it, and never crash when nothing does. Sharing out to
+     *  WhatsApp goes through here; a link with no handler used to take the whole app down. */
+    private fun openExternal(url: String): Boolean {
+        try {
+            val i = if (url.startsWith("intent:", true)) {
+                Intent.parseUri(url, Intent.URI_INTENT_SCHEME).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    component = null
+                    selector = null
+                }
+            } else {
+                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            }
+            startActivity(i)
+            return true
+        } catch (e: Exception) {
+            // intent:// links carry their own fallback for exactly this case.
+            val fallback = try {
+                Intent.parseUri(url, Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url")
+            } catch (_: Exception) { null }
+            if (fallback != null) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(fallback)))
+                    return true
+                } catch (_: Exception) {}
+            }
+            Toast.makeText(this, "مش قادر أفتح التطبيق ده", Toast.LENGTH_SHORT).show()
+            return true
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        web.saveState(outState)
+        outState.putString("fbcUrl", web.url ?: Cfg.HOME)
+    }
+
+    // ---------- blank / failed page recovery ----------
+
+    private fun showError() {
+        runOnUiThread { errPanel?.visibility = View.VISIBLE }
+    }
+
+    private fun hideError() {
+        runOnUiThread { errPanel?.visibility = View.GONE }
+    }
+
+    // ---------- settings ----------
+
+    private fun cfgJson(): String {
+        val words = JSONArray()
+        sp.getString("words", "")!!.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { words.put(it) }
+        return JSONObject()
+            .put("ads", sp.getBoolean("ads", true))
+            .put("sugg", sp.getBoolean("sugg", true))
+                        .put("reels", sp.getBoolean("reels", true))
+            .put("stories", sp.getBoolean("stories", true))
+            .put("bold", sp.getBoolean("bold", true))
+            .put("dark", sp.getBoolean("dark", false))
+            .put("fit", sp.getBoolean("fit", true))
+            .put("stranger", sp.getBoolean("stranger", true))
+            .put("noreload", sp.getBoolean("noreload", true))
+            .put("pz", sp.getInt("pz", 100))
+            .put("tz", sp.getInt("text", 100))
+                        .put("words", words)
+            .toString()
+    }
+
+    private fun showSettings() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 20, 40, 20)
+        }
+        fun cb(text: String, key: String, def: Boolean): CheckBox {
+            val c = CheckBox(this).apply { this.text = text; isChecked = sp.getBoolean(key, def); textSize = 16f }
+            box.addView(c)
+            return c
+        }
+        val ads = cb("اخفي المنشورات الممولة", "ads", true)
+        val sugg = cb("اخفي الترشيحات (أشخاص/مجموعات/صفحات)", "sugg", true)
+        val stranger = cb("اخفي منشورات الغرب (زرار صداقة/متابعة/انضمام)", "stranger", true)
+        val reels = cb("اخفي الريلز", "reels", true)
+        val stories = cb("اخفي شريط القصص", "stories", true)
+        val bold = cb("خط عريض", "bold", true)
+        val dark = cb("وضع ليلي", "dark", false)
+        val fit = cb("مشغل الريلز على مقاس الشاشة", "fit", true)
+        val noreload = cb("احتفظ بمكاني: ما تحدّثش الفيد لما أرجع", "noreload", true)
+
+        fun slider(title: String, min: Int, max: Int, cur: Int): SeekBar {
+            val tv = TextView(this).apply { text = "$title: $cur%"; setPadding(0, 24, 0, 0) }
+            val sb = SeekBar(this).apply { this.max = max - min; progress = cur - min }
+            sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { tv.text = "$title: ${p + min}%" }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+            box.addView(tv); box.addView(sb)
+            return sb
+        }
+        val pz = slider("تصغير الصفحة (100 = من غير تصغير)", 50, 100, sp.getInt("pz", 100))
+        val rtext = slider("حجم الخط في الريلز", 50, 300, sp.getInt("rtext", 100))
+        val text = slider("حجم الخط", 50, 300, sp.getInt("text", 100))
+
+        val words = EditText(this).apply {
+            hint = "كلمات تخفي أي منشور فيها (بينهم فاصلة)"
+            setText(sp.getString("words", ""))
+        }
+        box.addView(words)
+
+        AlertDialog.Builder(this)
+            .setTitle("الإعدادات")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("حفظ") { _, _ ->
+                sp.edit()
+                    .putBoolean("ads", ads.isChecked).putBoolean("sugg", sugg.isChecked)
+                    .putBoolean("reels", reels.isChecked).putBoolean("stranger", stranger.isChecked)
+                    .putBoolean("stories", stories.isChecked).putBoolean("bold", bold.isChecked)
+                    .putBoolean("dark", dark.isChecked).putBoolean("fit", fit.isChecked)
+                    .putBoolean("noreload", noreload.isChecked)
+                    .putInt("pz", pz.progress + 50).putInt("text", text.progress + 50).putInt("rtext", rtext.progress + 50)
+                    .putString("words", words.text.toString())
+                    .apply()
+                web.settings.textZoom = sp.getInt("text", 100)
+                reloadSettingsN++
+                atNav = snap()
+                web.reload()
+            }
+            .show()
+    }
+
+    // ---------- UI helpers ----------
+
+    private fun askImage(url: String) {
+        AlertDialog.Builder(this)
+            .setTitle("حفظ الصورة؟")
+            .setPositiveButton("حفظ") { _, _ -> startDownload("image", url, null) }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    // ---------- video ----------
+
+    // Which video is really on screen: the largest visible one. Its duration is what tells it apart
+    // from the next reel Facebook preloads in the background, so the download stops saving a
+    // different video than the one being watched.
+    private fun pickVideo() {
+        // Every new pick starts compressed: he unticks the row when he does not want it.
+        compressNext = true
+        web.evaluateJavascript(
+            "(function(){var v=null,a=0,vs=document.querySelectorAll('video');" +
+            "for(var i=0;i<vs.length;i++){var r=vs[i].getBoundingClientRect();" +
+            "var w=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0));" +
+            "var h=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));" +
+            "var s=w*h;if(!vs[i].paused)s=s*1.25;" +
+            "if(s>a){a=s;v=vs[i];}}" +
+            "return (v&&isFinite(v.duration)&&v.duration>0)?String(Math.round(v.duration*10)/10):'0';})()"
+        ) { res ->
+            val d = (res ?: "0").trim('"').toDoubleOrNull() ?: 0.0
+            runOnUiThread { pickVideoFor(d) }
+        }
+    }
+
+    private fun pickVideoFor(onScreen: Double) {
+        // Every stream still in memory, not the newest ten: on a reel feed the ten newest are usually
+        // the reels Facebook preloaded ahead, while the one being watched was sniffed earlier.
+        val vids = Sniffer.allVideos()
+        if (vids.isEmpty()) {
+            Toast.makeText(this, "شغّل الفيديو ثواني الأول، وبعدين اضغط تاني", Toast.LENGTH_LONG).show()
+            return
+        }
+        // Every sniffed stream is a candidate, not just the newest few: on a reel feed Facebook
+        // preloads the reels after this one, so the newest streams are often a different video while
+        // the one being watched was sniffed earlier. The choice itself lives in Pick, which prefers
+        // the stream that is streaming right now and refuses to guess when nothing is certain.
+        val now = System.currentTimeMillis()
+        val cands = ArrayList<Pick.Cand>()
+        for (v in vids) {
+            val g = Manifests.groupsFor(Manifests.pathOf(v.url)).lastOrNull() ?: continue
+            cands.add(Pick.Cand(v.seq, g.dur, v.lastSeg, g))
+        }
+        val pick = Pick.choose(cands, onScreen, now)
+        // seg= is the age of the newest segment inside the live window (-1 = nothing was live), and
+        // new= is the age of the newest segment of any candidate, so a report says which rule could
+        // have fired instead of only that none did.
+        lastPick = "on=" + onScreen + " cands=" + cands.size +
+            " durs=" + cands.joinToString(",") { it.dur.toString() } +
+            " seg=" + pick.liveAgeSec + "s new=" + pick.newestAgeSec + "s by=" + pick.by
+        val group = pick.group
+        if (group != null && group.reps.any { it.kind != "a" }) { showGroup(group, onScreen); return }
+        // Nothing certain: offer only single files that carry sound themselves.
+        // Nothing matched: show what was harvested, with lengths, and let him pick. The app never
+        // guesses; he decides, and the report says so. 1.3 offered the list of single files first
+        // whenever any existed, and that list carries no length, so he could not tell which was his.
+        if (cands.isNotEmpty()) { showPickList(cands, onScreen); return }
+        val withSound = vids.filter { it.progressive }
+        if (withSound.isNotEmpty()) { showSniffed(withSound); return }
+        AlertDialog.Builder(this)
+            .setTitle("مفيش حاجة تتنزّل")
+            .setMessage("لسه مفيش أي ملف فيديو اتلقى. سيب الفيديو شغال ثانيتين واضغط تاني، أو اضغط «تقرير» وابعته.")
+            .setPositiveButton("تقرير") { _, _ -> copyReport() }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    /** Seconds as m:ss (or h:mm:ss), so a duration in a pick row reads at a glance. */
+    private fun fmtDur(sec: Double): String {
+        val t = Math.round(sec).toInt()
+        val h = t / 3600
+        val m = (t % 3600) / 60
+        val ss = t % 60
+        return if (h > 0) String.format("%d:%02d:%02d", h, m, ss) else String.format("%d:%02d", m, ss)
+    }
+
+    /**
+     * The pick list: what the sniffer actually harvested, so a video the picker cannot identify can
+     * still be downloaded. Every row says its length and its best video quality; the row whose length
+     * matches what is on screen is marked, because that is the one worth trying first.
+     */
+    private fun showPickList(cands: List<Pick.Cand>, onScreen: Double) {
+        val rows = cands.sortedByDescending { it.seq }
+        val labels = rows.map { c ->
+            val dur = if (c.dur > 0) fmtDur(c.dur) else "مدة غير معروفة"
+            val q = c.group.reps.filter { it.kind == "v" }.maxByOrNull { it.bw }?.label?.ifEmpty { null }
+                ?: c.group.reps.filter { it.kind == "p" }.maxByOrNull { it.bw }?.label
+                ?: "جودة غير معروفة"
+            val near = if (onScreen > 0 && c.dur > 0 && Math.abs(c.dur - onScreen) <= 1.0) "  ← اللي على الشاشة" else ""
+            "$dur · $q$near"
+        }.toTypedArray()
+        val on = if (onScreen > 0) fmtDur(onScreen) else "غير معروفة"
+        AlertDialog.Builder(this)
+            .setTitle("اختار الفيديو")
+            .setMessage("مقدرتش أحدد الفيديو اللي على الشاشة (طوله $on). دي الملفات اللي اتلقيت في الصفحة، والأقرب للطول اللي على الشاشة متعلّم. اختار واحد وهينزل.")
+            .setItems(labels) { _, i ->
+                // Record that this was his choice, not a rule: pick[... manual=<seq>].
+                lastPick = lastPick + " manual=" + rows[i].seq
+                showGroup(rows[i].group, onScreen)
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun copyReport() {
+        val others = synchronized(otherHosts) { otherHosts.toList().sorted() }
+        val hostBit = "hosts=${others.size}[" + others.take(5).joinToString(",") + "] reqs=${reqN.get()} " +
+            "dl=${DownloadService.stats()} "
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val docAge = if (lastFinishAt == 0L) -1L else android.os.SystemClock.elapsedRealtime() - lastFinishAt
+        val open = (loadN - finN).coerceAtLeast(0)
+        val since = if (lastDocReqAt == 0L) -1L else android.os.SystemClock.elapsedRealtime() - lastDocReqAt
+        val reqsSince = reqN.get() - reqsAtLastDoc
+        val stall = if (open > 0 && since > 8000) 1 else 0
+        val base = "FaceTop report ${info.versionName} (vc${info.longVersionCode}): back=$returnMode " +
+            "life[create=$createN rend=$rendN bg=$bgN fsGone=$fullscreenLossN load=$loadN fin=$finN commit=$commitN docs=$docSeenN docAge=${docAge}ms " +
+            "reloads[m$reloadMenuN,p$reloadPanelN,r$reloadResumeN,s$reloadSettingsN] home=$homeN " +
+            "panel=$panelAtResume dialog=$dialogN/$dialogKind] " +
+            "docreq[req=$docReqN same=$sameReqN cls=$reqClass m=$reqMethod g=$reqGesture r=$reqRedirect cache=$docReqCache httpErr=$httpErrN trim=$trimLevel/$trimN open=$open since=${since}ms reqsSince=$reqsSince stall=$stall] " +
+            "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
+            "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
+            "at[pause=$atPause resume=$atResume nav=$atNav] " +
+            "restore=$restoreState blk=${blockedN.get()} " + hostBit +
+            "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
+            "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
+            "progressive=${Sniffer.allVideos().count { it.progressive }} audioSeen=${Sniffer.audioCount()} codecs[${Manifests.codecSummary()}] pick[$lastPick]"
+        web.evaluateJavascript("(window.__fbcMeasure?window.__fbcMeasure():'no-measure')") { res ->
+            val r = base + " textzoomNow=${web.settings.textZoom} page[" + (res ?: "").trim('"') + "]"
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("r", r))
+            Toast.makeText(this, "اتنسخ: $r", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showGroup(g: Manifests.Group, onScreen: Double) {
+        val audio = g.reps.filter { it.kind == "a" && Manifests.audioOk(it.codec) }.maxByOrNull { it.bw }
+        val opts = g.reps.filter { (it.kind == "v" && (Manifests.videoOk(it.codec) || Manifests.isVp9(it.codec))) || it.kind == "p" }
+            .sortedWith(compareBy({ it.kind != "v" }, { Manifests.isVp9(it.codec) }, { -it.bw }))
+        val skipped = g.reps.count { it.kind == "v" && !Manifests.videoOk(it.codec) && !Manifests.isVp9(it.codec) }
+        if (opts.isEmpty() || (opts.all { it.kind == "v" } && audio == null)) {
+            val why = if (opts.isEmpty()) "الفيديو متاح بصيغة مش بيدعمها الموبايل ($skipped جودة، مثلاً VP9)"
+            else "مفيش صوت بصيغة AAC في القايمة"
+            AlertDialog.Builder(this)
+                .setTitle("مش هينفع التنزيل")
+                .setMessage("$why. مش هنزّل حاجة ناقصة. اضغط «تقرير» وابعته.")
+                .setPositiveButton("تقرير") { _, _ -> copyReport() }
+                .setNegativeButton("إلغاء", null)
+                .show()
+            return
+        }
+        val labels = opts.map { r ->
+            val q = r.label.ifEmpty { "?" }
+            val c = r.codec.substringBefore('.').ifEmpty { "?" }
+            if (r.kind == "p") "$q – فيديو+صوت" else "$q – $c – ${r.bw / 1000} kbps"
+        } + compressLabel()
+
+        fun download(r: Manifests.Rep, mode: String) {
+            val height = Quality.height(r)
+            val bytes = Quality.estimatedBytes(r, audio, g.dur)
+            lastPick = lastPick.substringBefore(" quality=") + " quality=${if (height > 0) "${height}p" else "unknown"}" +
+                " qMode=$mode estSourceBytes=${bytes ?: "unknown"}"
+            startDownload("video", r.url, if (r.kind == "v") audio?.url else null, r.codec)
+        }
+
+        val lowest = Quality.lowestMatched(opts, audio, g.dur, onScreen)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("اختار الجودة")
+            .setItems(labels.toTypedArray()) { _, i ->
+                if (i == opts.size) { compressNext = !compressNext; showGroup(g, onScreen); return@setItems }
+                download(opts[i], "manual")
+            }
+            .setNegativeButton("إلغاء", null)
+        if (lowest != null) dialog.setPositiveButton("نزّل الأقل (${Quality.height(lowest)}p)") { _, _ ->
+            download(lowest, "lowest")
+        }
+        dialog.show()
+    }
+
+    private fun showSniffed(vids: List<Sniffer.Item>) {
+        val now = System.currentTimeMillis()
+        val labels = vids.map {
+            val q = if (it.height > 0) "${it.height}p" else "جودة غير معروفة"
+            val kind = if (it.progressive) "فيديو+صوت" else "فيديو بدون صوت"
+            "$q • $kind • من ${(now - it.time) / 1000} ث"
+        } + compressLabel()
+
+        AlertDialog.Builder(this)
+            .setTitle("اختار الجودة (المتاح من التشغيل)")
+            .setItems(labels.toTypedArray()) { _, i ->
+                if (i == vids.size) { compressNext = !compressNext; showSniffed(vids); return@setItems }
+                val v = vids[i]
+                val a: Sniffer.Item? = null
+                if (!v.progressive && a == null) {
+                    Toast.makeText(this, "مفيش صوت اتلقط، هيتحفظ الفيديو بدون صوت", Toast.LENGTH_LONG).show()
+                }
+                startDownload("video", v.url, a?.url)
+            }
+            .setNeutralButton("مسح القائمة") { _, _ -> Sniffer.clear() }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    /** The last row of every quality list: compress this one download. On unless he unticks it. */
+    private fun compressLabel() = if (compressNext)
+        "☑ اضغط الملف بعد التنزيل (أصغر)" else "☐ اضغط الملف بعد التنزيل (أصغر)"
+
+    private fun startDownload(kind: String, v: String, a: String?, vc: String = "") {
+        // One download at a time, refused here so the running one is never disturbed.
+        if (DownloadService.isBusy()) {
+            Toast.makeText(this, "في تنزيل شغال، استنى يخلص", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val i = Intent(this, DownloadService::class.java)
+            .putExtra("kind", kind).putExtra("v", v).putExtra("a", a).putExtra("vc", vc)
+            .putExtra("cmp", compressNext && kind == "video")
+        startForegroundService(i)
+        Toast.makeText(this, "بدأ التنزيل، تابعه من الإشعارات", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Grab what is on screen as the app leaves, for the curtain on the way back. */
+    private fun captureCurtain() {
+        if (customView != null) return
+        val v = web
+        if (v.width <= 0 || v.height <= 0) return
+        try {
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            val loc = IntArray(2)
+            v.getLocationInWindow(loc)
+            val src = android.graphics.Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
+            android.view.PixelCopy.request(window, src, bmp, { result ->
+                if (result == android.view.PixelCopy.SUCCESS) {
+                    curtainShot?.recycle()
+                    curtainShot = bmp
+                } else {
+                    bmp.recycle()
+                }
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+        } catch (_: Exception) { }
+    }
+
+    /** Show the last frame if a document started right after he came back, which is when it goes dark. */
+    private fun maybeCurtain() {
+        if (!resumed || curtain != null) return
+        if (android.os.SystemClock.elapsedRealtime() - resumedAt > 900) return
+        val shot = curtainShot ?: return
+        try {
+            val iv = android.widget.ImageView(this).apply {
+                setImageBitmap(shot)
+                scaleType = android.widget.ImageView.ScaleType.FIT_XY
+                setOnTouchListener { _, _ -> hideCurtain(); false }
+            }
+            frame.addView(iv, android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            curtain = iv
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ hideCurtain() }, 1200)
+        } catch (_: Exception) { }
+    }
+
+    private fun hideCurtain() {
+        val c = curtain ?: return
+        curtain = null
+        try { c.setImageDrawable(null); frame.removeView(c) } catch (_: Exception) {}
+    }
+
+    /** load/fin/document age right now, for the report's `at[...]` snapshot. */
+    private fun snap(): String {
+        val age = if (lastFinishAt == 0L) -1L else android.os.SystemClock.elapsedRealtime() - lastFinishAt
+        return "$loadN/$finN/${age}ms"
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        resumedAt = android.os.SystemClock.elapsedRealtime()
+        // If the renderer was lost while stopped, resume the replacement, not the dead view.
+        val u = pendingRebuildUrl
+        if (u != null) { pendingRebuildUrl = null; rebuildWeb(u) }
+        try { web.onResume() } catch (_: Exception) {}
+        if (u != null) return
+        atResume = snap()
+        // Back from another app, not a permission dialog flicker: arm the one resume restore.
+        val bgAtMs = sp.getLong("bgAt", 0L)
+        val awayMs = if (bgAtMs > 0) System.currentTimeMillis() - bgAtMs else 0L
+        if (awayMs in 1500L..(30 * 60 * 1000L)) armResumeRestore()
+        // Coming back to the app is the moment a lost connection is most likely back. If the error
+        // panel is up, try once - no permission needed, and no retry loop: the panel only returns if
+        // the page still cannot be reached. The panel is not hidden here: onPageStarted hides it, so a
+        // navigation that never starts cannot leave a hidden panel over a page that never came back.
+        panelAtResume = if (errPanel?.visibility == View.VISIBLE) 1 else 0
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (panelAtResume == 1 && !loadingNow && nowMs - lastRetryAt > 5000) {
+            lastRetryAt = nowMs
+            reloadResumeN++
+            atNav = snap()
+            web.reload()
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        trimN++
+        trimLevel = level
+    }
+
+    override fun onPause() {
+        super.onPause()
+        atPause = snap()
+        resumed = false
+        hideCurtain()
+        captureCurtain()
+        bgN++
+        // WebView.onPause is best effort and does not pause JavaScript.
+        try { web.onPause() } catch (_: Exception) {}
+        // How long he was away, so the report says whether the screen was rebuilt or the process died.
+        sp.edit().putLong("bgAt", System.currentTimeMillis()).apply()
+        CookieManager.getInstance().flush()
+    }
+
+    /**
+     * Back, anywhere in the app, goes to the main feed. One rule, so there is nothing to guess:
+     * on the feed it does nothing (reloading it is the refresh he asked us to stop), a feed a few
+     * entries behind is stepped back to, and anything else loads the feed.
+     */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (customView != null) { exitFullscreen(); return }
+        val list = web.copyBackForwardList()
+        val paths = (0 until list.size).map {
+            try { android.net.Uri.parse(list.getItemAtIndex(it).url ?: "").path ?: "" } catch (e: Exception) { "" }
+        }
+        val plan = Back.plan(paths, list.currentIndex)
+        if (plan.stay) {
+            // On the feed: the first press asks, the second one leaves.
+            val now = android.os.SystemClock.uptimeMillis()
+            if (Back.armed(lastBack, now)) { lastBack = 0L; finish() }
+            else {
+                lastBack = now
+                Toast.makeText(this, "اضغط رجوع تاني للخروج من التطبيق", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        if (plan.steps < 0 && web.canGoBackOrForward(plan.steps)) web.goBackOrForward(plan.steps)
+        else { homeN++; atNav = snap(); web.loadUrl(Cfg.HOME) }
+    }
+}

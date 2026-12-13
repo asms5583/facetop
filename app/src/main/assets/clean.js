@@ -1,0 +1,1165 @@
+(function () {
+  if (window.__fbc5) return;
+  window.__fbc5 = true;
+  var C = window.__fbcCfg || {};
+
+  var css = '';
+  if (C.bold) css += 'html:not(.fbc-reel) body *{font-weight:700!important}';
+  if (C.dark) css += 'html{filter:invert(1) hue-rotate(180deg)}img,video,picture,canvas{filter:invert(1) hue-rotate(180deg)}';
+  if (css) {
+    var st = document.createElement('style');
+    st.textContent = css;
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  var ADS = /(Sponsored|مُموَّل|ممول|إعلان ممول)/;
+  var SUGG = /(Suggested for you|Pages you may like|You might like|Groups you may like|Suggested for You|Because you follow|People you may know|Suggested groups|Suggested pages|Suggested reels|مقترح لك|مقترحات لك|أشخاص قد تعرفهم|مجموعات مقترحة|صفحات مقترحة)/;
+  var STR = /^\s*(Follow|Join|Join group|Add friend|Add Friend|متابعة|انضمام|الانضمام إلى المجموعة|إضافة صديق|إضافة كصديق)\s*$/;
+  function hasStranger(el) {
+    var bs = el.querySelectorAll('[role="button"],[aria-label],a');
+    for (var i = 0; i < bs.length && i < 60; i++) {
+      var b = bs[i], t = (b.textContent || '').trim();
+      if (t.length < 20 && STR.test(t)) return true;
+      var l = b.getAttribute && b.getAttribute('aria-label');
+      if (l && l.length < 20 && STR.test(l)) return true;
+    }
+    return false;
+  }
+  var REELS = /^\s*(Reels|ريلز|مقاطع ريلز|Reels and short videos)/;
+  var words = (C.words || []).map(function (w) { return String(w).toLowerCase(); });
+  var SEL = '[role="article"]';
+
+  // Safety: never hide something that holds the feed, several posts, or the page itself.
+  function safe(el) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    if (el.matches('[role="main"],[role="feed"]')) return false;
+    if (el.querySelector('[role="feed"],[role="main"]')) return false;
+    if (el.querySelectorAll(SEL).length > 1) return false;
+    return true;
+  }
+  var hiddenN = 0;
+  function hide(el) { if (safe(el)) { el.style.setProperty('display', 'none', 'important'); hiddenN++; el.__fbc = 99; } }
+
+  function shouldHide(el, t) {
+    if (C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || ADS.test(t.slice(0, 600)))) return true;
+    if (C.stranger && hasStranger(el)) return true;
+    if (C.sugg && SUGG.test(t.slice(0, 600))) return true;
+    if (C.reels && (REELS.test(t.slice(0, 80)) || el.querySelector('a[href*="/reel/"]'))) return true;
+    if (words.length) {
+      var low = t.toLowerCase();
+      for (var i = 0; i < words.length; i++) if (low.indexOf(words[i]) >= 0) return true;
+    }
+    return false;
+  }
+
+  // Posts that have scrolled far out of view are not read again: re-checks (see scan) only run for
+  // a post near the screen. The observer reports visibility without forcing any layout; a post that
+  // was never reported keeps the old behaviour (checked), and without the API nothing changes.
+  var io = null;
+  try {
+    if (typeof window !== 'undefined' && window.IntersectionObserver) {
+      io = new window.IntersectionObserver(function (es) {
+        var back = false;
+        for (var q = 0; q < es.length; q++) {
+          es[q].target.__fbcVis = es[q].isIntersecting;
+          if (es[q].isIntersecting && (es[q].target.__fbc || 0) < 4) back = true;
+        }
+        if (back && typeof scanSoon === 'function') scanSoon();
+      }, { rootMargin: '400px 0px' });
+    }
+  } catch (x) { io = null; }
+  function scan() {
+    var els = document.querySelectorAll(SEL);
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      // A post is judged once its text has rendered, and judged again up to three more times, at
+      // least 1.5 s apart: Facebook draws the "Sponsored" label (and the follow button of a suggested
+      // post) a moment after the body, so a single look at first render let those through for good.
+      // Four looks per post keep the cost bounded; a hidden post is never looked at again.
+      var seen = el.__fbc || 0;
+      if (seen >= 4) continue;
+      var nowMs = Date.now();
+      if (seen && nowMs - el.__fbcAt < 1500) continue;
+      if (seen && el.__fbcVis === false) continue; // far off screen: look again when it comes back
+      if (!seen && io) { try { io.observe(el); } catch (x) {} }
+      var t = el.textContent || '';
+      if (t.length < 20) continue; // not rendered yet, check again later
+      el.__fbc = seen + 1;
+      el.__fbcAt = nowMs;
+      if (shouldHide(el, t)) hide(el);
+      if (io && (el.__fbc >= 4)) { try { io.unobserve(el); } catch (x) {} }
+    }
+    if (C.stories) {
+      var ss = document.querySelectorAll('[aria-label="Stories"],[data-pagelet*="Stories"],[aria-label="القصص"]');
+      for (var j = 0; j < ss.length; j++) hide(ss[j]);
+    }
+  }
+
+  var timer = 0;
+  function scanSoon() {
+    if (timer) return;
+    timer = setTimeout(function () { timer = 0; scan(); }, 500);
+  }
+  var mo = new MutationObserver(scanSoon);
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+  scan();
+
+  // Fit the Reels player. The box that holds the video and its side buttons is the first ancestor
+  // 1.3x to 2.2x wider than the video. Only the child holding the video is zoomed; the side
+  // buttons keep their size, so the player can use the width the buttons do not need.
+  function onReelPath() { return /^\/(reel|reels)(\/|$)/.test(location.pathname); }
+
+  // A reel player is not always on a reel URL: opening a video from the feed plays it in an overlay
+  // on the same page. Recognise that player by what is on the screen - the main visible video is
+  // portrait and its box spans the full width - so the reel controls and the caption lift work there
+  // too. A feed post is excluded unless the player sits in a fixed layer, so scrolling the feed is
+  // not treated as a reel.
+  function onFullscreenVideo() {
+    var v = mainVideo();
+    if (!v) return false;
+    var r = v.getBoundingClientRect();
+    if (r.width < innerWidth * 0.9 || r.height < innerHeight * 0.3) return false;
+    var vw = v.videoWidth || 0, vh = v.videoHeight || 0;
+    if (!vw || !vh || vh <= vw) return false;
+    var el = v, n = 0;
+    while (el && el !== document.body && n < 10) {
+      try { if (getComputedStyle(el).position === 'fixed') return true; } catch (x) {}
+      el = el.parentElement; n++;
+    }
+    try { return !v.closest('[role="article"]'); } catch (x) { return false; }
+  }
+  function isReel() { return onReelPath() || onFullscreenVideo(); }
+
+  // The height the player box needs for the picture to fill the width, in screen px. A 9:16 video on
+  // a 360 px wide screen needs 640; the clamp keeps room for the caption and the button row.
+  function reelTargetH(iw, ih, vw, vh) { return Math.min(iw * vh / vw, ih - 96); }
+  function undoFit(v) {
+    var f = v.__fbcFit;
+    if (f) {
+      f.pk.style.zoom = ''; f.pk.style.flexShrink = f.fs; f.box.style.transform = f.tf;
+      for (var q = 0; q < f.ups.length; q++) f.ups[q].el.style.width = f.ups[q].w;
+    }
+    v.__fbcFit = null;
+  }
+  function rightEdge(box) {
+    var m = 0;
+    for (var i = 0; i < box.children.length; i++) m = Math.max(m, box.children[i].getBoundingClientRect().right);
+    return m;
+  }
+  // A page that keeps refusing the fit is not a reels player, whatever its URL says. A profile video
+  // opens on a /reel/ path, so the width fit ran there, zoomed the player, Facebook rebuilt its
+  // player, the fit ran again on the fresh element, and so on: he filmed the picture zooming in and
+  // out over and over. The per-element flags cannot stop that, because Facebook hands us a new
+  // element each time. So the page itself is counted: three applies or two refusals on one path and
+  // this page is left to Facebook until the path changes.
+  var fitSeen = null, fitApplies = 0, fitRefusals = 0, fitDead = null;
+  function fitHere() { return location.pathname + location.search; }
+  function fitRefused() {
+    fitRefusals++;
+    if (fitRefusals >= 2) fitDead = fitHere();
+  }
+  function fitApplied() {
+    fitApplies++;
+    if (fitApplies >= 3) fitDead = fitHere();
+  }
+  function fitState() { return 'fit[a=' + fitApplies + ' r=' + fitRefusals + ' d=' + (fitDead === fitHere() ? 1 : 0) + ']'; }
+
+  function fitReels() {
+    if (!C.fit) return;
+    var here = fitHere();
+    if (here !== fitSeen) { fitSeen = here; fitApplies = 0; fitRefusals = 0; fitDead = null; }
+    if (fitDead === here) return;
+    var vs = document.querySelectorAll('video');
+    for (var i = 0; i < vs.length; i++) {
+      var v = vs[i], r = v.getBoundingClientRect();
+      var f = v.__fbcFit;
+      if (f) { // safety valve: undo if anything leaves the screen or we left the reel
+        var lb = f.pk.getBoundingClientRect(), re = rightEdge(f.box);
+        if (!onReelPath()) { undoFit(v); v.__fbcBad = 1; v.__fbcWhy = 'left-reel'; }
+        // Tolerances, not real overflow: a player that ends up within a pixel or two of the screen
+        // edge is fine and must not be thrown away. His 5.26 report measured tw=357 of a 360 screen
+        // and the old innerWidth-4 gate (356) discarded a fit that had already widened 144 to 278.
+        else if (re > innerWidth || lb.left < 0) {
+          var tw = re - lb.left;
+          if (!f.shifted && tw <= innerWidth - 2) {
+            // Facebook did not re-centre the grown box: slide it so the player and buttons are centred.
+            var dx = (innerWidth - tw) / 2 - lb.left;
+            f.shifted = true;
+            f.box.style.transform = 'translateX(' + Math.round(dx) + 'px)';
+            v.__fbcWhy = 'shifted dx=' + Math.round(dx) + ' tw=' + Math.round(tw);
+          } else {
+            // The grown player overflows the screen. The width that does not scale (the side buttons)
+            // plus the scaled player is linear in the zoom, so solve for the zoom that just fits
+            // instead of giving up and leaving the reel at Facebook's tiny default width.
+            var fixedW = Math.max(0, re - lb.right);
+            var pw0 = lb.width / (f.k || 1);
+            var k2 = Math.round((innerWidth - 6 - fixedW) / Math.max(pw0, 1) * 100) / 100;
+            // One refit per element, and only after the last apply has had two ticks to settle:
+            // three applies in a row changed the picture three times, and the strip and the caption
+            // followed each one, so the layout converged in visible steps instead of landing once.
+            if ((f.tries || 0) < 1 && (Date.now() - (f.at || 0)) > 1600 && k2 >= 1.2 && k2 < (f.k || 9) - 0.02) {
+              f.tries = (f.tries || 0) + 1; f.k = k2; f.shifted = false; f.at = Date.now();
+              f.pk.style.zoom = String(k2);
+              f.box.style.transform = f.tf;
+              v.__fbcWhy = 'refit k=' + k2 + ' tw=' + Math.round(tw);
+            } else {
+              undoFit(v); v.__fbcBad = 1; fitRefused();
+              v.__fbcWhy = (f.shifted ? 'still-outside re=' + Math.round(re) : 'too-wide tw=' + Math.round(tw));
+            }
+          }
+        }
+        continue;
+      }
+      if (v.__fbcBad || !onReelPath()) continue;
+      if (r.width < 60 || r.bottom < 0 || r.top > innerHeight) continue;
+      // His report line on a profile video: vg=641x360 (landscape), k=1.55, tw=420 on a 360 screen,
+      // fitwhy=refit, picture left at 223x125. The fit exists to widen a portrait reel whose side
+      // buttons eat the width. A landscape picture already spans the width, so the zoom only grows
+      // the box past the screen edge, the refit cannot converge because the rail does not scale, and
+      // the next tick does it all again. Landscape is left to Facebook, exactly like the height rule.
+      var vw0 = v.videoWidth || 0, vh0 = v.videoHeight || 0;
+      if (vw0 && vh0 && vh0 <= vw0) { v.__fbcBad = 1; v.__fbcWhy = 'landscape vg=' + vw0 + 'x' + vh0; continue; }
+      var el = v.parentElement, n = 0, box = null, b = null;
+      while (el && el !== document.body && n < 14) {
+        b = el.getBoundingClientRect();
+        if (b.width >= r.width * 1.3 && b.width <= r.width * 2.2 && b.height >= r.height) { box = el; break; }
+        el = el.parentElement; n++;
+      }
+      if (!box) { v.__fbcBad = 1; v.__fbcWhy = 'nobox'; continue; }
+      if (box.children.length < 2) { v.__fbcBad = 1; v.__fbcWhy = 'nokids'; continue; }
+      var pk = null, others = 0;
+      for (var j = 0; j < box.children.length; j++) {
+        var c = box.children[j];
+        if (c.contains(v)) pk = c; else others += c.getBoundingClientRect().width;
+      }
+      if (!pk) { v.__fbcBad = 1; v.__fbcWhy = 'nopk'; continue; }
+      var pr = pk.getBoundingClientRect(), pw = pr.width;
+      var k = Math.min((innerWidth * 0.97 - others) / pw, (innerHeight * 0.9) / Math.max(pr.height, 1), 2.6);
+      if (k < 1.15) { v.__fbcBad = 1; v.__fbcWhy = 'smallk'; continue; }
+      // The box and the ancestors that are about as wide as the box (fixed-width wrappers) must be
+      // allowed to grow, otherwise the zoomed player overflows to the right.
+      var ups = [{ el: box, w: box.style.width }];
+      var up = box.parentElement, bw0 = b.width, guard = 0;
+      while (up && up !== document.body && guard < 4) {
+        var ub = up.getBoundingClientRect();
+        if (ub.width > bw0 * 1.3) break;
+        ups.push({ el: up, w: up.style.width });
+        up = up.parentElement; guard++;
+      }
+      v.__fbcFit = { pk: pk, box: box, fs: pk.style.flexShrink, ups: ups, tf: box.style.transform, shifted: false, k: Math.round(k * 100) / 100, tries: 0, at: Date.now() };
+      pk.style.zoom = String(Math.round(k * 100) / 100);
+      pk.style.flexShrink = '0';
+      for (var u = 0; u < ups.length; u++) ups[u].el.style.setProperty('width', 'max-content');
+      v.__fbcWhy = 'applied';
+      v.__fbcWrap = box;
+      fitApplied();
+    }
+  }
+  var lastReel = null;
+  function reelState() {
+    // Text size follows the real reel path only: the overlay keeps his normal text size, as in 5.24.
+    var on = onReelPath();
+    if (on !== lastReel) {
+      lastReel = on;
+      document.documentElement.classList.toggle('fbc-reel', on);
+      try { FBC.reel(on); } catch (e) {}
+    }
+  }
+  reelState();
+  window.__fbcFit = fitReels;
+
+  // His page zoom shrinks Facebook's player box, so a 9:16 reel is fitted by height and the picture
+  // comes out narrow with black bands at the sides (360x385 box, 217x385 picture at pz=77). When the
+  // box is clearly letterboxed, give the video element the height it needs to fill the width;
+  // object-fit stays contain so nothing is cropped. Heights are written in layout px, so they are
+  // divided by the page zoom - otherwise the box comes out 23% short.
+  //
+  // 5.25 grew the player on one tick and undid it on the next, because the "already tall enough"
+  // test could not tell our own height from Facebook's: every 800 ms the player jumped to the target
+  // and back, which flickered and cut the audio. Now the height is written once and left alone: it is
+  // only undone when the player is left, when another video becomes the main one, or when Facebook
+  // resets it twice - and then the video is marked so the rule never touches it again, which leaves
+  // exactly the geometry 5.24 had. Only the video element is written; its wrappers are Facebook's
+  // flex layout and forcing their height made Facebook switch to its small-player variant.
+  function undoHeight(v) {
+    var f = v.__fbcH;
+    if (f) f.el.style.height = f.h;
+    v.__fbcH = null;
+  }
+  var heightOwner = null;
+  function reelHeight() {
+    var v = mainVideo();
+    if (heightOwner && (heightOwner !== v || !v || !isReel() || document.fullscreenElement)) {
+      undoHeight(heightOwner);
+      heightOwner = null;
+    }
+    if (!v || !isReel() || document.fullscreenElement) return;
+    // On a real reel page the width fit owns the player. Only the overlay needs this rule, and running
+    // it there made the video taller than its wrappers, which made the width fit fail with 'nobox' and
+    // switched it off - the player then stayed at Facebook's small size.
+    if (onReelPath()) { if (v.__fbcH) { undoHeight(v); heightOwner = null; } return; }
+    if (v.__fbcFit) { if (v.__fbcH) { undoHeight(v); heightOwner = null; } return; }
+    if (v.__fbcNoH) return;
+    var vw = v.videoWidth || 0, vh = v.videoHeight || 0;
+    if (!vw || !vh) return;
+    var target = reelTargetH(innerWidth, innerHeight, vw, vh);
+    var r = v.getBoundingClientRect();
+    // Height can only widen a picture that already spans the screen: on a narrow player (144 px of a
+    // 360 px screen, Facebook's compact layout) a taller box just letterboxes the same narrow picture.
+    // Those pages are left to Facebook and to the width fit.
+    if (r.width < innerWidth * 0.85 || vh <= vw) return;
+    // Only a clear letterbox is worth touching: 20% of the target, so noise cannot flip the decision.
+    if (r.height >= target * 0.8) return;
+    var f = v.__fbcH;
+    if (f) {
+      // Ours, but Facebook put it back. One retry, then this video is left alone for good.
+      if (f.tries >= 1) {
+        v.__fbcNoH = 1;
+        undoHeight(v);
+        heightOwner = null;
+        v.__fbcWhy = 'height-giveup';
+        return;
+      }
+      f.tries++;
+    }
+    var zh = parseFloat(document.documentElement.style.zoom) || 1;
+    var hpx = Math.round(target / zh);
+    if (!f) {
+      v.__fbcH = { el: v, h: v.style.height, tries: 0 };
+      heightOwner = v;
+    }
+    v.__fbcH.el.style.setProperty('height', hpx + 'px', 'important');
+    v.__fbcWhy = 'height-fill ' + Math.round(target) + 'px zh=' + zh;
+  }
+  window.__fbcHeight = reelHeight;
+
+
+  // Own control bar on reels: FB's tiny player controls overlap the logo/caption at this width.
+  var bar = null;
+  // The strip's own geometry, in screen px: three 56 px buttons, a 6 px gap, a 5 px padding, so
+  // 66 wide and 190 tall (3*56 + 2*6 + 2*5). Every one of these is divided by the page zoom when it
+  // is written (LESSONS.md 8 and 11).
+  var ROW_W = 66, ROW_H = 190, BTN = 56, ROW_R = 36, ROW_PAD = 5, ROW_GAP = 6;
+  function mainVideo() {
+    var vs = document.querySelectorAll('video'), best = null, area = 0;
+    for (var i = 0; i < vs.length; i++) {
+      var r = vs[i].getBoundingClientRect();
+      var vw = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+      var vh = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+      if (vw * vh > area) { area = vw * vh; best = vs[i]; }
+    }
+    return best;
+  }
+  function fbBtn(labels) {
+    var bs = document.querySelectorAll('[role="button"][aria-label],button[aria-label]');
+    for (var i = 0; i < bs.length; i++) {
+      var l = bs[i].getAttribute('aria-label');
+      for (var j = 0; j < labels.length; j++) if (l === labels[j]) return bs[i];
+    }
+    return null;
+  }
+  // The icons are drawn, not typed. His screenshot showed one coloured emoji next to two thin text
+  // glyphs at three different weights, which is most of what he called ugly: an emoji cannot be
+  // made to match a glyph. These are plain white shapes at one weight and one size.
+  // Google's Material Design icon paths (Apache-2.0), the same shapes Facebook's own player uses,
+  // so the three buttons read as one set at one weight. Hand-drawn strokes (a rect speaker, four
+  // bracket lines, a filled triangle) were three different weights in one row.
+  var SVG = {
+    sound: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM19 12c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71z" fill="#fff"/></svg>',
+    mute: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zM19 12c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" fill="#fff"/></svg>',
+    play: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M8 5v14l11-7z" fill="#fff"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" fill="#fff"/></svg>',
+    fs: '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" fill="#fff"/></svg>'
+  };
+  function mkBtn(txt, fn) {
+    var b = document.createElement('div');
+    b.innerHTML = SVG[txt] || '';
+    // 56 px with a 30 px glyph. His screenshot of 1.7 showed 44 px buttons in a tall capsule: too
+    // small to hit and too small to read. Facebook's stylesheet reaches into plain divs on a reel
+    // page, so every one of these is pinned with !important.
+    b.style.cssText = 'width:56px;height:56px;border-radius:28px;background:transparent;color:#fff;font:30px/56px sans-serif;text-align:center;margin:0;box-sizing:border-box;user-select:none';
+    b.style.setProperty('width', '56px', 'important');
+    b.style.setProperty('min-width', '56px', 'important');
+    b.style.setProperty('max-width', '56px', 'important');
+    b.style.setProperty('height', '56px', 'important');
+    b.style.setProperty('min-height', '56px', 'important');
+    b.style.setProperty('flex', '0 0 56px', 'important');
+    b.style.setProperty('margin', '0', 'important');
+    b.style.setProperty('border-radius', '28px', 'important');
+    b.style.setProperty('box-sizing', 'border-box', 'important');
+    b.style.setProperty('display', 'flex', 'important');
+    b.style.setProperty('justify-content', 'center', 'important');
+    b.style.setProperty('align-items', 'center', 'important');
+    // A press has to show at once. Without this the button looked dead until the video answered,
+    // which is what he called hanging.
+    var lit = function () { b.style.setProperty('background', 'rgba(255,255,255,.24)', 'important'); };
+    var dim = function () { b.style.setProperty('background', 'transparent', 'important'); };
+    b.addEventListener('pointerdown', lit, true);
+    b.addEventListener('pointerup', dim, true);
+    b.addEventListener('pointercancel', dim, true);
+    b.addEventListener('pointerleave', dim, true);
+    var go = function (e) { e.preventDefault(); e.stopPropagation(); try { fn(b); } catch (x) {} dim(); };
+    b.addEventListener('click', go, true);
+    return b;
+  }
+  function ensureBar() {
+    if (bar) return bar;
+    bar = document.createElement('div');
+    bar.id = 'fbc-bar';
+    // One capsule, not three loose circles: it is the app's own control strip and it has to look
+    // like nothing Facebook draws. Solid dark with a soft shadow, because the thin white outline he
+    // saw in 1.7 read as a wireframe drawn over the page.
+    bar.style.cssText = 'position:fixed;right:auto;bottom:auto;display:none;flex-direction:column;justify-content:center;align-items:center;z-index:2147483647;background:rgba(0,0,0,.74);border-radius:33px;padding:4px;box-shadow:0 2px 12px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.14)';
+    bar.style.setProperty('flex-direction', 'column', 'important');
+    bar.style.setProperty('justify-content', 'center', 'important');
+    bar.style.setProperty('align-items', 'center', 'important');
+    bar.style.setProperty('gap', '2px', 'important');
+    bar.style.setProperty('border-radius', '33px', 'important');
+    bar.style.setProperty('padding', '4px', 'important');
+    bar.style.setProperty('background', 'rgba(0,0,0,.74)', 'important');
+    bar.style.setProperty('border', '1px solid rgba(255,255,255,.14)', 'important');
+    bar.style.setProperty('box-shadow', '0 2px 12px rgba(0,0,0,.45)', 'important');
+    bar.style.setProperty('transform', 'none', 'important');
+    bar.style.setProperty('width', '66px', 'important');
+    bar.style.setProperty('height', '182px', 'important');
+    bar.style.setProperty('box-sizing', 'border-box', 'important');
+    bar.style.setProperty('white-space', 'nowrap', 'important');
+    // Taps in the capsule's own padding must not fall through to the avatar and the caption under
+    // it: that is how a press on the strip opened the profile instead of doing what it said.
+    bar.style.pointerEvents = 'auto';
+    var m = mkBtn('sound', function (b) {
+      var v = mainVideo(); if (!v) return;
+      v.muted = !v.muted;
+      b.innerHTML = v.muted ? SVG.mute : SVG.sound;
+    });
+    var pp = mkBtn('pause', function (b) {
+      var v = mainVideo(); if (!v) return;
+      if (v.paused) {
+        b.innerHTML = SVG.pause;
+        var p = v.play();
+        if (p && p.catch) p.catch(function () { b.innerHTML = SVG.play; });
+      } else { v.pause(); b.innerHTML = SVG.play; }
+    });
+    var fs = mkBtn('fs', function () {
+      var f = fbBtn(['Enter fullscreen', 'Fullscreen', 'ملء الشاشة', 'الدخول إلى وضع ملء الشاشة']);
+      if (f) f.click();
+      else { var v = mainVideo(); if (v && v.requestFullscreen) { try { v.requestFullscreen(); } catch (x) {} } }
+    });
+    [m, pp, fs].forEach(function (b) { b.style.pointerEvents = 'auto'; bar.appendChild(b); });
+    (document.body || document.documentElement).appendChild(bar);
+    return bar;
+  }
+  // The visible picture inside a <video>. A reel's video element is often much taller than the frame
+  // it shows (black bands above and below), so the element's bottom edge is not where the video ends.
+  // Anything placed from the element box lands at the bottom of the screen instead of under the video.
+  function pictureRect(v) {
+    var r = v.getBoundingClientRect();
+    var vw = v.videoWidth || 0, vh = v.videoHeight || 0, of = '';
+    try { of = getComputedStyle(v).objectFit || ''; } catch (x) {}
+    if (!vw || !vh || r.width <= 0 || r.height <= 0 || of === 'cover' || of === 'fill') return r;
+    var s = Math.min(r.width / vw, r.height / vh);
+    var w = vw * s, h = vh * s;
+    var left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
+    return { left: left, top: top, width: w, height: h, right: left + w, bottom: top + h };
+  }
+  var movedN = 0;
+  // ---- which video the strip belongs to (LESSONS.md 11) ----
+  // A feed post is a video inside Facebook's feed (or, when there is no feed element, inside an
+  // article) that is not in a fixed overlay. A video he opened - the reel player, the overlay from
+  // the feed, the watch page - is none of those. That fact, read from the video itself, is what
+  // decides where the strip belongs. The old test asked the URL and the aspect ratio, which said
+  // yes to a portrait post in the feed and no to a landscape video on a video page: one rule, both
+  // errors.
+  var barV = null;
+  function fbcOnScreen(r) {
+    var w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+    var h = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+    return w * h;
+  }
+  function fbcFixedAncestor(v) {
+    var el = v, n = 0;
+    while (el && el !== document.body && n < 8) {
+      try { if (getComputedStyle(el).position === 'fixed') return true; } catch (x) {}
+      el = el.parentElement; n++;
+    }
+    return false;
+  }
+  function fbcInFeed(v) {
+    try { if (v.closest('[role="feed"]')) return true; } catch (x) {}
+    return false;
+  }
+  function fbcInArticle(v) {
+    try { return !!v.closest('[role="article"]'); } catch (x) { return false; }
+  }
+  function fbcVideoPath() {
+    try { return /^\/(reel|reels|watch|videos?|video\.php)/.test(location.pathname); } catch (x) { return false; }
+  }
+  function fbcHomePath() {
+    try { return /^\/(home\.php)?\/?$/.test(location.pathname); } catch (x) { return false; }
+  }
+  // Positive evidence that this is a video he opened, never something the feed is showing.
+  // 1.8 asked the negative question ("is this a feed post?") and two things slipped through on the
+  // home screen: a feed video inside a position:fixed wrapper, and a video in a home carousel that
+  // is inside neither [role="feed"] nor [role="article"]. Both were read as "opened".
+  // The feed veto is absolute - nothing inside [role="feed"] gets the strip, fixed wrapper or not.
+  function barRoute() {
+    if (/^\/reel\/[0-9]+\/?$/.test(location.pathname)) return 'reel-detail';
+    if (onReelPath()) return 'reels';
+    if (fbcVideoPath()) return 'video';
+    if (fbcHomePath()) return 'home';
+    return 'other';
+  }
+  function barRejection(v, r, route) {
+    if (fbcInFeed(v)) return 'feed';
+    var w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+    var h = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+    // A specific opened reel can contain a small landscape player. Keep a visible-size
+    // floor so thumbnails and off-screen slivers still cannot place the strip.
+    if (route === 'reel-detail') return w >= 64 && h >= 48 ? '' : 'area';
+    if (w * h < innerWidth * innerHeight * 0.05) return 'area';
+    if (route === 'reels' || route === 'video' || fbcFixedAncestor(v)) return '';
+    if (route === 'home') return 'path';
+    return w >= innerWidth * 0.6 && h >= innerHeight * 0.25 ? '' : 'path';
+  }
+  // Keep the target while it still qualifies so a preloading video cannot steal the strip.
+  function barTarget() {
+    var route = barRoute();
+    if (barV && barV.isConnected !== false && !barRejection(barV, barV.getBoundingClientRect(), route)) return barV;
+    barV = null;
+    var vs = document.querySelectorAll('video'), best = null, area = 0;
+    for (var i = 0; i < vs.length; i++) {
+      var v = vs[i], r = v.getBoundingClientRect();
+      if (barRejection(v, r, route)) continue;
+      var a = fbcOnScreen(r);
+      if (a > area) { area = a; best = v; }
+    }
+    barV = best;
+    return best;
+  }
+  // Diagnose the largest visible video in the report, not by adding work to the shared tick.
+  function barReport(best) {
+    var route = barRoute();
+    var reason = best ? barRejection(best, best.getBoundingClientRect(), route) || 'eligible' : 'no-video';
+    return ' barRoute=' + route + ' barGate=' + reason;
+  }
+  // Show and hide with a short fade, written only when the state changes: a steady tick must touch
+  // nothing at all (LESSONS.md 11).
+  function showBar(b) {
+    if (b.__fbcOn) return;
+    b.__fbcOn = 1;
+    b.style.setProperty('transition', 'opacity 180ms ease', 'important');
+    b.style.setProperty('display', 'flex', 'important');
+    b.style.setProperty('opacity', '1', 'important');
+  }
+  function hideBar(b) {
+    if (!b || !b.__fbcOn) return;
+    b.__fbcOn = 0;
+    b.style.setProperty('transition', 'opacity 180ms ease', 'important');
+    b.style.setProperty('opacity', '0', 'important');
+    b.style.setProperty('display', 'none', 'important');
+  }
+
+  function barTick() {
+    try {
+      // In true fullscreen only the fullscreen element's subtree is rendered, so the row has to live
+      // inside it. 1.0-1.2 skipped fullscreen entirely; 1.3 shows the row there, above the seek bar.
+      var fsEl = document.fullscreenElement;
+      var v = barTarget();
+      if (!v) { hideBar(bar); return; }
+      var b = ensureBar();
+      // Facebook replaces page subtrees on a route change; put our row back if it was taken out.
+      var host = fsEl || document.body || document.documentElement;
+      if (!b.isConnected || b.parentElement !== host) host.appendChild(b);
+      var vr = v.getBoundingClientRect(), pr = pictureRect(v);
+      if (pr.height <= 0 || pr.bottom < 0 || pr.top > innerHeight) { hideBar(b); return; }
+      // Everything above is in screen px (getBoundingClientRect and innerHeight both report after the
+      // page zoom), but a style value is written before it: with documentElement zoom 0.77 a top of
+      // 659 lands at 507 on screen. 1.0 wrote the screen value straight through, so on any zoomed
+      // page the row sat 23% too high. Divide at the moment of writing, like the height rule does.
+      var zh = parseFloat(document.documentElement.style.zoom) || 1;
+      var gs = document.querySelectorAll('[role="group"][aria-label="Video player"]');
+      movedN = 0;
+      for (var i = 0; i < gs.length; i++) {
+        var g = gs[i], r = g.getBoundingClientRect();
+        var small = r.width > 0 && r.width <= 260 && r.height <= 90;
+        if (!g.__fbcMoved && !small) continue;
+        var W = 240, H = 52;
+        var top = Math.min(pr.bottom + 16, innerHeight - 190), left = Math.max(4, pr.left + pr.width / 2 - W / 2);
+        // Moved once per element, and again only when the place it was put drifts by more than 3 px.
+        // Before 1.8 every tick rewrote ten properties and measured in between: four to eight forced
+        // layouts a tick, and any write landing while Facebook renders is a visible jump.
+        var first = !g.__fbcMoved;
+        if (!first && Math.abs((g.__fbcGt || 0) - top) <= 3 && Math.abs((g.__fbcGl || 0) - left) <= 3) continue;
+        g.__fbcMoved = 1; movedN++;
+        var set = function (t, l) {
+          g.style.setProperty('position', 'fixed', 'important');
+          g.style.setProperty('width', (W / zh) + 'px', 'important');
+          g.style.setProperty('height', (H / zh) + 'px', 'important');
+          g.style.setProperty('top', (t / zh) + 'px', 'important');
+          g.style.setProperty('left', (l / zh) + 'px', 'important');
+          g.style.setProperty('opacity', '1', 'important');
+          g.style.setProperty('visibility', 'visible', 'important');
+          g.style.setProperty('pointer-events', 'auto', 'important');
+          g.style.setProperty('z-index', '2147483000', 'important');
+          g.style.setProperty('display', 'flex', 'important');
+          g.style.setProperty('justify-content', 'space-around', 'important');
+          g.style.setProperty('align-items', 'center', 'important');
+          g.style.setProperty('transform', 'none', 'important');
+        };
+        set(top, left);
+        if (first) {
+          var r2 = g.getBoundingClientRect();
+          if (Math.abs(r2.top - top) > 3 || Math.abs(r2.left - left) > 3) set(top + (top - r2.top), left + (left - r2.left));
+        }
+        g.__fbcGt = top; g.__fbcGl = left;
+      }
+      // Our own row sits just under the visible video, never on the video itself: over the video the
+      // taps compete with Facebook's own player handlers and the app stutters. Facebook's own player
+      // row is moved out of the caption, but it is usually invisible afterwards, so our row is always
+      // shown: hiding it in that row's favour is what made the buttons vanish as soon as the caption
+      // and the channel row rendered.
+      // The row sits inside the picture, just above its bottom edge: the buttons belong on the video
+      // he has opened, not under it. A picture too short to hold the row keeps the old placement
+      // below it, so the row never covers the whole video.
+      // A vertical strip down the left edge of the picture, centred on it. He asked for the three
+      // buttons to be moved, and the reason is that the app must not look like the official one:
+      // Facebook's own player controls are a centred row along the bottom, and its reels put the
+      // caption bottom-left and the like/comment/share rail bottom-right. The left edge at mid height
+      // is the one place Facebook leaves empty, so the strip reads as ours at a glance, and it stays
+      // clear of the caption, the rail and the back arrow.
+      var EDGE = 8;
+      // Where the strip goes, in order of preference. His screenshot showed the old rule's failure:
+      // the picture was too short to hold the strip, so it went UNDER it - straight over the page
+      // avatar, the Follow row and the caption, which is also why presses there went to the page.
+      //  1. the black gutter left of the picture, if it is at least as wide as the strip (his page:
+      //     72 px of black, the one part of that screen nothing else uses);
+      //  2. inside the picture at its left edge, centred, when the picture is tall enough;
+      //  3. otherwise still over the picture, with its bottom edge on the picture's bottom edge, so
+      //     it never crosses into the caption row.
+      var inside = true, bt, cx;
+      if (fsEl) {
+        // Every pixel is video in true fullscreen: the strip goes at the left edge, mid screen, away
+        // from Facebook's seek bar at the bottom and its title at the top.
+        cx = EDGE; bt = Math.round(innerHeight / 2 - ROW_H / 2); inside = true;
+      } else if (pr.left >= ROW_W + 4) {
+        cx = Math.round((pr.left - ROW_W) / 2);
+        // Centred on the picture, but never lower than its bottom edge: the gutter is free space,
+        // the row under the picture is not.
+        bt = Math.min(Math.round(pr.top + pr.height / 2 - ROW_H / 2), Math.round(pr.bottom - ROW_H));
+        inside = false;
+      } else if (pr.height >= ROW_H + 16) {
+        cx = Math.round(pr.left + EDGE);
+        bt = Math.round(pr.top + pr.height / 2 - ROW_H / 2);
+      } else {
+        cx = Math.round(pr.left + EDGE);
+        bt = Math.round(pr.bottom - ROW_H);
+        inside = false;
+      }
+      if (bt > innerHeight - ROW_H - 8) bt = innerHeight - ROW_H - 8;
+      if (bt < 8) bt = 8;
+      if (cx > innerWidth - ROW_W - 4) cx = innerWidth - ROW_W - 4;
+      if (cx < 4) cx = 4;
+      // Write only when the numbers change. The tick runs every 800 ms and the strip is usually in
+      // the same place; writing the same left/top again is a layout the page does not need, and
+      // LESSONS.md §5 is exactly this: a steady tick must not touch the page.
+      // Every dimension is decided in screen px, so every one is divided by the page zoom at the
+      // moment it is written. Before 1.8 only top and left were: below 100% zoom the strip shrank
+      // while the placement maths kept aiming at a size it no longer had, and crossing between the
+      // feed and a player changed the zoom under it - the buttons grew and shrank before settling.
+      if (b.__fbcZh !== zh) {
+        b.__fbcZh = zh;
+        b.style.setProperty('width', (ROW_W / zh) + 'px', 'important');
+        b.style.setProperty('height', (ROW_H / zh) + 'px', 'important');
+        b.style.setProperty('border-radius', (ROW_R / zh) + 'px', 'important');
+        b.style.setProperty('padding', (ROW_PAD / zh) + 'px', 'important');
+        b.style.setProperty('gap', (ROW_GAP / zh) + 'px', 'important');
+        for (var ci = 0; ci < b.children.length; ci++) {
+          var cb = b.children[ci];
+          cb.style.setProperty('width', (BTN / zh) + 'px', 'important');
+          cb.style.setProperty('min-width', (BTN / zh) + 'px', 'important');
+          cb.style.setProperty('max-width', (BTN / zh) + 'px', 'important');
+          cb.style.setProperty('height', (BTN / zh) + 'px', 'important');
+          cb.style.setProperty('min-height', (BTN / zh) + 'px', 'important');
+          cb.style.setProperty('flex', '0 0 ' + (BTN / zh) + 'px', 'important');
+          cb.style.setProperty('border-radius', (BTN / 2 / zh) + 'px', 'important');
+        }
+      }
+      if (b.__fbcT !== bt || b.__fbcL !== cx || !b.__fbcPlaced) {
+        b.__fbcT = bt; b.__fbcL = cx; b.__fbcPlaced = 1;
+        b.style.setProperty('transform', 'none', 'important');
+        b.style.setProperty('top', (bt / zh) + 'px', 'important');
+        b.style.setProperty('left', (cx / zh) + 'px', 'important');
+      }
+      if (!b.__fbcShown) { b.__fbcShown = 1; b.style.setProperty('bottom', 'auto', 'important'); }
+      showBar(b);
+      b.__fbcTop = bt;
+      b.__fbcIn = inside ? 1 : 0;
+      b.__fbcFs = fsEl ? 1 : 0;
+    } catch (x) {}
+  }
+
+  // Caption: lift the text layers that sit on the video and show them under the button row.
+  var capN = 0;
+  function capTick() {
+    try {
+      if (!isReel() || document.fullscreenElement) return;
+      var v = mainVideo(); if (!v) return;
+      var vr = v.getBoundingClientRect();
+      var box = v; for (var k = 0; k < 8 && box.parentElement; k++) { box = box.parentElement; var br = box.getBoundingClientRect(); if (br.width >= vr.width + 60) break; }
+      var tw = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), n, seen = [];
+      while ((n = tw.nextNode())) {
+        if (!n.nodeValue || n.nodeValue.trim().length < 2) continue;
+        var el = n.parentElement; if (!el || el.__fbcCapDone) continue;
+        var r = el.getBoundingClientRect();
+        if (r.width === 0 || r.bottom < vr.top || r.top > vr.bottom || r.right < vr.left || r.left > vr.right) continue;
+        var top = el;
+        while (top.parentElement && top.parentElement !== box) {
+          var p = top.parentElement;
+          if (p.contains(v) || p.querySelector('[role="group"][aria-label="Video player"],[aria-label="Like"],[aria-label="Comment"],[aria-label="Share"]')) break;
+          top = p;
+        }
+        if (top.contains(v) || top.__fbcCap) continue;
+        if (seen.indexOf(top) < 0) seen.push(top);
+      }
+      for (var i = 0; i < seen.length; i++) {
+        var t = seen[i];
+        // A taller player pushes the lifted caption down: keep it on screen above the button row.
+        var lift = Math.round(vr.height + 80), room = Math.max(0, innerHeight - 150 - Math.round(t.getBoundingClientRect().top));
+        if (lift > room) lift = room;
+        t.__fbcCap = 1; t.style.setProperty('transform', 'translateY(' + lift + 'px)', 'important');
+        t.style.setProperty('position', 'relative', 'important');
+        t.style.setProperty('z-index', '5', 'important');
+        t.style.setProperty('color', '#fff', 'important');
+        t.style.setProperty('background', 'rgba(0,0,0,.65)', 'important'); capN++;
+      }
+      for (var j = 0; j < seen.length; j++) seen[j].__fbcCapDone = 1;
+    } catch (x) {}
+  }
+  window.__fbcCapN = function () { return capN; };
+
+  // Zoom out the whole page (100 = off). Not applied on reels.
+  function pageZoom() {
+    try {
+      var z = (C.pz || 100) / 100, de = document.documentElement;
+      var want = (onReelPath() || z >= 1) ? '' : String(z);
+      if (de.style.zoom !== want) de.style.zoom = want;
+    } catch (x) {}
+  }
+  pageZoom();
+
+  // One shared 800 ms tick for reels/bar/caption/page-zoom instead of four separate timers,
+  // so the page has less main-thread work while the feed scrolls.
+  var tickN = 0;
+  setInterval(function () {
+    if (pageHidden()) return;
+    tickN++;
+    try { reelState(); pageZoom(); barTick(); } catch (x) {}
+    try { reelHeight(); } catch (x) {}
+    if (onReelPath() && (tickN % 2) === 0) { try { fitReels(); } catch (x) {} }
+    if (C.fit) { try { capTick(); } catch (x) {} }
+  }, 800);
+
+  // ---------- what the page itself does, counted for the report ----------
+  // Nothing is blocked and nothing is changed: each of these is a counter on the native side. A
+  // navigation the page starts is a different fault from a document Chrome restores, and whether the
+  // page was told it was leaving is the difference between the two.
+  function evn(k) { try { if (window.FBC && FBC.ev) FBC.ev(k); } catch (x) {} }
+  evn('doc');
+  try {
+    var loc = window.location;
+    ['reload', 'assign', 'replace'].forEach(function (n) {
+      var f = loc[n];
+      if (typeof f !== 'function') return;
+      try {
+        Object.defineProperty(loc, n, {
+          configurable: true,
+          value: function () { evn('js'); return f.apply(loc, arguments); }
+        });
+      } catch (x) {}
+    });
+    var lproto = Object.getPrototypeOf(loc);
+    var hd = lproto && Object.getOwnPropertyDescriptor(lproto, 'href');
+    if (hd && hd.set) {
+      Object.defineProperty(loc, 'href', {
+        configurable: true, get: hd.get,
+        set: function (v) { evn('js'); hd.set.call(loc, v); }
+      });
+    }
+  } catch (x) {}
+  // The SPA's own history moves: a pushState/replaceState/back is not a page load, and Facebook uses
+  // them constantly. Counted only, so the report can say whether the page walked its own history.
+  try {
+    var h = window.history;
+    [['pushState', 'hp'], ['replaceState', 'hr'], ['back', 'hb'], ['go', 'hg'], ['forward', 'hf']].forEach(function (pair) {
+      var f = h[pair[0]];
+      if (typeof f !== 'function') return;
+      try {
+        Object.defineProperty(h, pair[0], {
+          configurable: true,
+          value: function () { evn(pair[1]); return f.apply(h, arguments); }
+        });
+      } catch (x) {}
+    });
+  } catch (x) {}
+  window.addEventListener('pagehide', function () { evn('ph'); }, true);
+  window.addEventListener('unload', function () { evn('ul'); }, true);
+  window.addEventListener('beforeunload', function () { evn('bu'); }, true);
+  window.addEventListener('freeze', function () { evn('fz'); }, true);
+  window.addEventListener('resume', function () { evn('rs'); }, true);
+
+  // ---------- the app coming back must not refresh the feed ----------
+  // Facebook revalidates the feed when the page becomes visible again, so a trip to another app
+  // and back lands the reader at the top. The page is therefore never told it left: the lifecycle
+  // events are stopped before any page handler sees them, and the visibility getters keep saying
+  // "visible". Our own code reads the real state through the getters saved here first, so nothing
+  // of ours starts running in the background. C.noreload turns the whole thing off.
+  var realHidden = null, realState = null;
+  try {
+    var dh = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+    if (dh && dh.get) realHidden = function () { return dh.get.call(document); };
+    var ds = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+    if (ds && ds.get) realState = function () { return ds.get.call(document); };
+  } catch (x) {}
+  function pageHidden() {
+    try { return realHidden ? realHidden() : !!document.hidden; } catch (x) { return false; }
+  }
+  var visBlocked = 0;
+  if (C.noreload !== false) {
+    try {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible'; } });
+    } catch (x) {}
+    ['visibilitychange', 'webkitvisibilitychange', 'freeze', 'resume'].forEach(function (n) {
+      window.addEventListener(n, function (e) {
+        visBlocked++;
+        try { e.stopImmediatePropagation(); } catch (x) {}
+      }, true);
+    });
+  }
+  window.__fbcVis = function () {
+    var st = 'visible';
+    try { st = realState ? realState() : (pageHidden() ? 'hidden' : 'visible'); } catch (x) {}
+    return { on: C.noreload !== false, blocked: visBlocked, hidden: pageHidden(), state: st };
+  };
+
+  // Tap probe (passive): remembers the last 6 taps as tag/role/size/short UI label, nothing else.
+  var taps = [];
+  function noteTap(e) {
+    try {
+      var t = e.target, el = t, lab = '', role = '';
+      for (var i = 0; i < 6 && el && el !== document.body; i++, el = el.parentElement) {
+        var l = el.getAttribute && el.getAttribute('aria-label');
+        var rl = el.getAttribute && el.getAttribute('role');
+        if (rl && !role) role = rl;
+        if (l && l.length <= 24) { lab = l; break; }
+      }
+      var b = t.getBoundingClientRect();
+      taps.push(e.type + ':' + t.tagName.toLowerCase() + ':' + role + ':' + lab + ':' + Math.round(b.width) + 'x' + Math.round(b.height) +
+        '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + (e.defaultPrevented ? ':P' : ''));
+      if (taps.length > 6) taps.shift();
+    } catch (x) {}
+  }
+  document.addEventListener('click', noteTap, true);
+  document.addEventListener('pointerup', noteTap, true);
+  window.__fbcTaps = function () { return taps.join(' ; '); };
+
+  // Numbers for the diagnostic report (no text, no links, no class names).
+  window.__fbcMeasure = function () {
+    var vs = document.querySelectorAll('video'), best = null, area = 0, all = vs.length;
+    for (var i = 0; i < vs.length; i++) {
+      var r = vs[i].getBoundingClientRect();
+      var vw = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+      var vh = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+      if (vw * vh > area) { area = vw * vh; best = vs[i]; }
+    }
+    var navType = '?';
+    try {
+      var ne = performance.getEntriesByType && performance.getEntriesByType('navigation');
+      if (ne && ne.length && ne[0].type) navType = ne[0].type;
+    } catch (x) {}
+    var out = 'nav=' + navType + ' path=' + (onReelPath() ? 'reel' : 'other') + ' ovl=' + (onFullscreenVideo() ? 1 : 0) +
+      ' ' + fitState() + barReport(best) +
+      ' inner=' + innerWidth + 'x' + innerHeight + ' dpr=' + devicePixelRatio +
+      ' dark=' + (C.dark ? 1 : 0) + ' bold=' + (C.bold ? 1 : 0) + ' textzoomAtLoad=' + (C.tz || '') +
+      ' noreload=' + (C.noreload !== false ? 1 : 0) + '/vis=' + visBlocked +
+      ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' videos=' + all +
+      ' harvest=' + (window.__fbcHStats ? (window.__fbcHStats.n + '/' + Math.round(window.__fbcHStats.bytes / 1024) + 'KB/' + Math.round(window.__fbcHStats.ms) + 'ms') : 'off');
+    if (!best) return out + ' taps=[' + taps.join(' ; ') + '] visible=none';
+    var chain = [], el = best, n = 0, zbox = '';
+    while (el && el !== document.body && n < 12) {
+      var b = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      if (el.style.zoom) zbox = ' zoomedAt=' + n + ' k=' + el.style.zoom;
+      chain.push(el.tagName.toLowerCase() + ':' + Math.round(b.left) + ',' + Math.round(b.top) + ',' +
+        Math.round(b.width) + 'x' + Math.round(b.height) + ':' + cs.position.charAt(0) + ':' +
+        (cs.transform !== 'none' ? 'T' : '-') + (cs.overflow !== 'visible' ? 'o' : '-') +
+        ':' + cs.display.charAt(0) + ':k' + el.children.length);
+      el = el.parentElement; n++;
+    }
+    // children of the zoomed box (or of the last ancestor)
+    var holder = best.__fbcWrap || el || best.parentElement, kids = [];
+    if (holder && holder.children) {
+      for (var j = 0; j < holder.children.length && j < 5; j++) {
+        var kb = holder.children[j].getBoundingClientRect();
+        kids.push(Math.round(kb.left) + ',' + Math.round(kb.top) + ',' + Math.round(kb.width) + 'x' + Math.round(kb.height));
+      }
+    }
+    // Caption check: where the text layers that sit over the video actually are (top-bottom, L = lifted).
+    var caps = '';
+    try {
+      var vrc = best.getBoundingClientRect();
+      var cbox = best;
+      for (var q = 0; q < 8 && cbox.parentElement; q++) {
+        cbox = cbox.parentElement;
+        if (cbox.getBoundingClientRect().width >= vrc.width + 60) break;
+      }
+      var ctw = document.createTreeWalker(cbox, NodeFilter.SHOW_TEXT), cn, found = 0, cparts = [];
+      while ((cn = ctw.nextNode()) && found < 2) {
+        if (!cn.nodeValue || cn.nodeValue.trim().length < 2) continue;
+        var cel = cn.parentElement; if (!cel) continue;
+        var cr = cel.getBoundingClientRect();
+        if (cr.width === 0 || cr.bottom < vrc.top || cr.top > vrc.bottom || cr.right < vrc.left || cr.left > vrc.right) continue;
+        cparts.push(Math.round(cr.top) + '-' + Math.round(cr.bottom) + (cel.__fbcCap ? 'L' : ''));
+        found++;
+      }
+      if (cparts.length) caps = ' caps=' + cparts.join('|') + '@v' + Math.round(vrc.top) + '-' + Math.round(vrc.bottom);
+    } catch (x) {}
+    var barRect = '';
+    try {
+      if (bar && bar.style.display !== 'none') {
+        var br2 = bar.getBoundingClientRect();
+        barRect = ' bar=' + Math.round(br2.left) + ',' + Math.round(br2.top) + ',' + Math.round(br2.width) + 'x' + Math.round(br2.height) + ' n=' + bar.children.length;
+      } else barRect = ' bar=hidden';
+    } catch (x) {}
+    // Where the visible picture is, and how the reel player was sized: this is what the small-video
+    // question needs (the element box, the letterboxed picture and the page zoom in one line).
+    var pic = '';
+    try {
+      var pr3 = pictureRect(best), of3 = '';
+      try { of3 = getComputedStyle(best).objectFit || ''; } catch (x) {}
+      pic = ' pic=' + Math.round(pr3.left) + ',' + Math.round(pr3.top) + ',' + Math.round(pr3.width) + 'x' + Math.round(pr3.height) +
+        ' of=' + of3 + ' vg=' + (best.videoWidth || 0) + 'x' + (best.videoHeight || 0) +
+        ' zh=' + (document.documentElement.style.zoom || '1') + ' barTop=' + (bar && bar.__fbcTop != null ? bar.__fbcTop : '-') +
+        // cut=1: the picture runs past the bottom of the screen, so "under the video" is off-screen.
+        ' cut=' + (pr3.bottom > innerHeight ? 1 : 0) +
+        // in=1: the row is drawn inside the picture; 0: under it (picture too short to hold it).
+        ' in=' + (bar && bar.__fbcIn != null ? bar.__fbcIn : '-') +
+        // fs=1: the row is drawn in true fullscreen (above Facebook's seek bar); 0: not fullscreen.
+        ' fs=' + (bar && bar.__fbcFs != null ? bar.__fbcFs : '-') + ' fbrow=' + movedN;
+    } catch (x) {}
+    return out + ' taps=[' + taps.join(' ; ') + ']' + zbox + ' capN=' + capN + ' fitwhy=' + (best.__fbcWhy || 'none') + ' visible=' + Math.round(best.getBoundingClientRect().width) + 'x' +
+      Math.round(best.getBoundingClientRect().height) + caps + barRect + pic + ' chain=' + chain.join(' > ') + ' boxkids=' + kids.join(' | ');
+  };
+
+  // ---------- which post is on screen, so a rebuilt page can come back to it ----------
+  // Element identities do not survive a re-render, so the only stable name for a post is its
+  // permalink id, plus how far the page is scrolled into it.
+  function postKey(el) {
+    var as = el.querySelectorAll('a[href]');
+    for (var i = 0; i < as.length && i < 40; i++) {
+      var h = as[i].getAttribute('href') || '';
+      var m = h.match(/\/(?:posts|reel|reels|videos?)\/[A-Za-z0-9._-]{4,}/);
+      if (m) return m[0];
+      m = h.match(/[?&]v=(\d{4,})/);
+      if (m) return 'v=' + m[1];
+      // Photo, shared and permalink posts carry no /posts/ path. Without a key for them the saved
+      // position stayed on the last post that did have one, an older post far above.
+      m = h.match(/[?&](fbid|story_fbid|multi_permalinks)=(\d{4,})/);
+      if (m) return m[1] + '=' + m[2];
+      m = h.match(/\/(?:permalink|share\/[prv])\/[A-Za-z0-9._-]{4,}/);
+      if (m) return m[0];
+    }
+    return '';
+  }
+
+  // What identifies a post when its link is gone: author and the start of its text, without any
+  // word that holds a digit (times, counts and reactions change between visits). Cached per element.
+  function fpOf(el) {
+    if (el.__fbcFp) return el.__fbcFp;
+    var toks = (el.textContent || '').split(/\s+/), keep = [];
+    for (var i = 0; i < toks.length && keep.length < 40; i++) if (toks[i] && !/\d/.test(toks[i])) keep.push(toks[i]);
+    var f = keep.join(' ').slice(0, 48);
+    if (f.length < 24) return '';
+    el.__fbcFp = f;
+    return f;
+  }
+  function fpMatch(a, b) {
+    if (!a || !b) return false;
+    var n = Math.min(a.length, b.length);
+    return n >= 24 && a.slice(0, n) === b.slice(0, n);
+  }
+
+  // The three topmost visible posts, each with its link (if any), fingerprint and offset. A post
+  // that cannot be found again is replaced in the restore by the next one down, so a single missing
+  // post no longer sends the reader to the top.
+  function topPosts() {
+    var arts = document.querySelectorAll(SEL), vis = [];
+    for (var i = 0; i < arts.length; i++) {
+      var r = arts[i].getBoundingClientRect();
+      if (r.bottom <= 0 || r.top >= window.innerHeight || r.height < 40) continue;
+      vis.push({ el: arts[i], top: r.top });
+    }
+    vis.sort(function (a, b) { return a.top - b.top; });
+    var out = [];
+    for (var j = 0; j < vis.length && out.length < 3; j++) {
+      var k = postKey(vis[j].el), f = fpOf(vis[j].el);
+      if (k || f) out.push({ k: k, f: f, off: Math.round(vis[j].top) });
+    }
+    return out;
+  }
+
+  var lastSig = '', lastOff = 0, pushTimer = 0;
+  function pushPos() {
+    pushTimer = 0;
+    try {
+      if (window.FBC && FBC.pos) FBC.pos(Math.round(window.scrollY || 0), Math.round(document.documentElement.scrollHeight || 0));
+    } catch (e) {}
+    try {
+      var list = topPosts();
+      if (!list.length) return;
+      var sig = list.map(function (e) { return (e.k || '') + '~' + (e.f || ''); }).join('|');
+      if (sig === lastSig && Math.abs(list[0].off - lastOff) < 8) return;
+      lastSig = sig; lastOff = list[0].off;
+      if (window.FBC && FBC.anchors) FBC.anchors(JSON.stringify(list));
+    } catch (e) {}
+  }
+  // Capture, because the feed scrolls inside a container as well as the window.
+  window.addEventListener('scroll', function () {
+    if (!pushTimer) pushTimer = setTimeout(pushPos, 200);
+  }, true);
+  setTimeout(pushPos, 1500);
+
+  // Called by the app after a rebuilt or recreated page finishes loading. Polls for the post for
+  // up to 15 s, then re-asserts the offset at about 0.5, 1.5 and 3 s because Facebook re-lays-out
+  // after the first scroll. Any touch stops it: the reader is driving from then on.
+  // One shot after he comes back from another app: the WebView sometimes walks its own history back
+  // to the first entry, which lands him at the top of the feed. Same restore as above, but only on the
+  // feed, never with a video on screen (scrolling there changes which video plays), and only twice.
+  window.__fbcRestoreResume = function (list, y, h) {
+    function say(status) { try { if (window.FBC && FBC.restored) FBC.restored('resume/' + status); } catch (x) {} }
+    window.__fbcSavedY = +y || 0; window.__fbcSavedH = +h || 0;
+    var skip = false;
+    try { if (onReelPath() || fbcVideoPath()) skip = true; } catch (x) {}
+    try {
+      var vs = document.querySelectorAll('video');
+      for (var i = 0; i < vs.length; i++) {
+        var r = vs[i].getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < (window.innerHeight || 800)) skip = true;
+      }
+    } catch (x) {}
+    if (skip) { say('skipped'); return 'skipped'; }
+    if (!list || !list.length) { say('skipped'); return 'skipped'; }
+    window.__fbcRestore(list, 0, 'resume');
+    return 'go';
+  };
+
+  // Pixel position is only a rough stand-in: a rebuilt feed has a different height, so when the page
+  // grew or shrank by more than a fifth, keep the fraction of the list instead of the raw pixel.
+  function resumeFallback() {
+    var y = window.__fbcSavedY || 0, h = window.__fbcSavedH || 0;
+    if (!(y > 0)) return;
+    var now = 0;
+    try { now = document.documentElement.scrollHeight || 0; } catch (e) {}
+    var target = y;
+    if (h > 0 && now > 0 && Math.abs(now - h) > h * 0.2) target = Math.round(y / h * now);
+    try { window.scrollTo(0, target); } catch (e) {}
+  }
+
+  window.__fbcRestore = function (list, off0, mode) {
+    if (typeof list === 'string') list = [{ k: list, f: '', off: off0 || 0 }];
+    if (!list || !list.length) list = [];
+    var el = null, off = 0, how = '', stopped = false, done = false, timer = 0, ri = 0, tStart = Date.now(), tPlace = 0, touched = false;
+    var targets = mode === 'resume' ? [500, 1500] : [500, 1500, 3000];
+    function report(status) {
+      if (done) return;
+      done = true;
+      // The feed was rebuilt with different posts, so the anchor is gone. Put him back at roughly the
+      // same place in the list rather than leaving him at the top. Never after a touch: he is driving.
+      if (mode === 'resume' && !touched && (status === 'miss' || status === 'none')) {
+        status = 'fallback';
+        try { resumeFallback(); } catch (e) {}
+      }
+      if (mode === 'resume') status = 'resume/' + status;
+      // How the post was found: nothing = by its link, fp = by its text, nbN = the Nth neighbour.
+      if (how && (status === 'ok' || status === 'moved')) status = status + '/' + how;
+      try { if (window.FBC && FBC.restored) FBC.restored(status); } catch (e) {}
+    }
+    function clear() { if (timer) { clearTimeout(timer); timer = 0; } }
+    function stop(status) {
+      if (stopped) return;
+      stopped = true;
+      clear();
+      ['touchstart', 'pointerdown', 'wheel', 'keydown'].forEach(function (n) {
+        window.removeEventListener(n, onUser, true);
+      });
+      report(status);
+    }
+    function landed() {
+      return el ? Math.abs(el.getBoundingClientRect().top - off) <= 60 : false;
+    }
+    function onUser() { touched = true; stop(el ? (landed() ? 'ok' : 'moved') : 'miss'); }
+    function place() {
+      if (!el) return;
+      try { el.scrollIntoView({ block: 'start' }); } catch (e) {}
+      var d = el.getBoundingClientRect().top - off;
+      if (Math.abs(d) > 2) { try { window.scrollBy(0, d); } catch (e) {} }
+    }
+    // Entry by entry (the post, then the ones just below it): by link first, then by text. The
+    // post is placed at the offset it had when it was saved.
+    function find() {
+      var arts = document.querySelectorAll(SEL);
+      for (var n = 0; n < list.length; n++) {
+        // The posts below are only a fallback: give the feed a few seconds to bring the post itself.
+        if (n > 0 && Date.now() - tStart < 4000) break;
+        var e = list[n];
+        if (e.k) {
+          for (var i = 0; i < arts.length; i++) {
+            if (postKey(arts[i]) === e.k) { off = e.off; how = n ? 'nb' + n : ''; return arts[i]; }
+          }
+        }
+        if (e.f) {
+          for (var j = 0; j < arts.length; j++) {
+            if (fpMatch(fpOf(arts[j]), e.f)) { off = e.off; how = n ? 'nb' + n + 'fp' : 'fp'; return arts[j]; }
+          }
+        }
+      }
+      return null;
+    }
+    function reassert() {
+      timer = 0;
+      if (stopped) return;
+      if (ri >= targets.length) { stop(landed() ? 'ok' : 'moved'); return; }
+      var wait = Math.max(50, targets[ri] - (Date.now() - tPlace));
+      timer = setTimeout(function () {
+        timer = 0;
+        if (stopped) return;
+        place();
+        ri++;
+        reassert();
+      }, wait);
+    }
+    function poll() {
+      timer = 0;
+      if (stopped) return;
+      el = find();
+      if (el) {
+        tPlace = Date.now();
+        place();
+        reassert();
+        return;
+      }
+      if (Date.now() - tStart > 15000) {
+        // Do not fight the page: go to the top and let the report line say the post never appeared.
+        try { window.scrollTo(0, 0); } catch (e) {}
+        stop('miss');
+        return;
+      }
+      timer = setTimeout(poll, 300);
+    }
+    if (!list.length) { report('none'); return; }
+    ['touchstart', 'pointerdown', 'wheel', 'keydown'].forEach(function (n) {
+      window.addEventListener(n, onUser, true);
+    });
+    poll();
+  };
+
+})();
