@@ -35,6 +35,9 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -152,6 +155,10 @@ class MainActivity : Activity() {
     // must be answered exactly once - with null when nothing was picked, or the page's upload button
     // stays dead until the app is restarted.
     private var fileCb: ValueCallback<Array<Uri>>? = null
+    // The userAgentData script, and whether it has to be pushed by hand because this WebView is too
+    // old for a document-start script.
+    private val agentJs: String by lazy { Hints.js(Cfg.MAJOR, Cfg.FULL_VERSION) }
+    private var agentFallback = false
     private var pendingPerm: PermissionRequest? = null
     private val REQ_FILE = 3
     private val REQ_MEDIA = 2
@@ -495,6 +502,20 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 26) safeBrowsingEnabled = true
         }
         w.settings.setGeolocationEnabled(false)
+        // The client hints, filled from the same two numbers as the user agent: one browser, one
+        // answer, whether a page reads the headers or navigator.userAgentData. Both calls are
+        // feature-gated: an older WebView simply does not get them.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            try {
+                WebSettingsCompat.setUserAgentMetadata(w.settings, Hints.metadata(Cfg.MAJOR, Cfg.FULL_VERSION))
+            } catch (_: Exception) {}
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            // Before the page's own scripts run, which is the only time this is worth doing.
+            try { WebViewCompat.addDocumentStartJavaScript(w, agentJs, setOf("*")) } catch (_: Exception) {}
+        } else {
+            agentFallback = true
+        }
         w.addJavascriptInterface(Bridge(), "FBC")
         w.webChromeClient = object : WebChromeClient() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterFullscreen(view, callback)
@@ -592,6 +613,9 @@ class MainActivity : Activity() {
                 cleanInjected = false
                 if (url != null) { lastUrl = url; pageKey = keyOf(url) }
                 view.evaluateJavascript(harvestJs, null)
+                // Only when the WebView could not take a document-start script: late, but before the
+                // page has finished, which is the best this engine can do.
+                if (agentFallback) view.evaluateJavascript(agentJs, null)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

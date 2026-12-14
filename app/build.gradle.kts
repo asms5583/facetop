@@ -11,8 +11,8 @@ android {
         applicationId = "com.ahmed.fbclean5"
         minSdk = 29
         targetSdk = 34
-        versionCode = 56
-        versionName = "1.8.2"
+        versionCode = 57
+        versionName = "1.8.3"
     }
 
     // The signing key lives OUTSIDE the project, in private storage on the build machine, so every
@@ -49,5 +49,8 @@ android {
 }
 
 dependencies {
+    // The only runtime dependency: client hints. WebSettingsCompat.setUserAgentMetadata lives here,
+    // and so does the document-start script that puts the same numbers into navigator.userAgentData.
+    implementation("androidx.webkit:webkit:1.18.0")
     testImplementation("junit:junit:4.13.2")
 }

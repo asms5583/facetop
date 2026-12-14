@@ -26,20 +26,32 @@ object Cfg {
      */
     @Volatile var UA: String = desktopUa(FALLBACK_MAJOR)
 
+    /** The major version in [UA], and the full version the WebView reports about itself. */
+    @Volatile var MAJOR: String = FALLBACK_MAJOR
+    @Volatile var FULL_VERSION: String = "$FALLBACK_MAJOR.0.0.0"
+
     /** Called once, before the first page loads, with WebSettings.getDefaultUserAgent(context). */
     fun init(webViewDefaultUa: String?) {
-        UA = desktopUa(chromeMajor(webViewDefaultUa) ?: FALLBACK_MAJOR)
+        val full = chromeVersion(webViewDefaultUa)
+        MAJOR = full?.substringBefore('.') ?: FALLBACK_MAJOR
+        FULL_VERSION = full ?: "$FALLBACK_MAJOR.0.0.0"
+        UA = desktopUa(MAJOR)
     }
 
     /** "… Version/4.0 Chrome/143.0.7499.146 Mobile Safari/537.36" -> "143"; null if there is none. */
-    fun chromeMajor(defaultUa: String?): String? {
+    fun chromeMajor(defaultUa: String?): String? = chromeVersion(defaultUa)?.substringBefore('.')
+
+    /** The same string's whole Chrome version: "143.0.7499.146". */
+    fun chromeVersion(defaultUa: String?): String? {
         if (defaultUa == null) return null
         val at = defaultUa.indexOf("Chrome/")
         if (at < 0) return null
         var i = at + "Chrome/".length
         val start = i
-        while (i < defaultUa.length && defaultUa[i].isDigit()) i++
-        return if (i == start) null else defaultUa.substring(start, i)
+        while (i < defaultUa.length && (defaultUa[i].isDigit() || defaultUa[i] == '.')) i++
+        var v = defaultUa.substring(start, i).trimEnd('.')
+        if (v.isEmpty()) return null
+        return v
     }
 
     /** The reduced desktop Chrome form: minor, build and patch are 0.0.0 since Chrome 107. */

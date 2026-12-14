@@ -32,6 +32,12 @@ class CfgTest {
         )
     }
 
+    @Test fun theFullVersionKeepsEveryNumber() {
+        assertEquals("143.0.7499.146", Cfg.chromeVersion(webViewDefault))
+        assertEquals("125.000", Cfg.chromeVersion("Chrome/125.000 Mobile Safari/537.36"))
+        assertEquals("125", Cfg.chromeMajor("Chrome/125.000 Mobile Safari/537.36"))
+    }
+
     @Test fun noChromeTokenMeansNoVersion() {
         assertNull(Cfg.chromeMajor(null))
         assertNull(Cfg.chromeMajor("Mozilla/5.0 (Linux; Android 10)"))
