@@ -27,10 +27,10 @@ node tools/restore-harness.js                # page harnesses: bar-zoom, fit-val
 
 ## Signing: the one rule that matters
 
-The signing key is **not** in this archive. `app/build.gradle.kts` reads it from `FB5_KEYSTORE`, or
-falls back to `~/.fbc5/keys/debug.keystore` (alias `androiddebugkey`, store password `android`). The
-certificate this app has carried since 1.0 has SHA-256
-`d944bbd95caa2f9f7e7c3c6d1eb8b7daaa5e75aa2f6b1d43a2b4fd760853cfc6`.
+The signing key is **not** in this archive, and neither is its password. `app/build.gradle.kts` reads
+the key from `FB5_KEYSTORE` (or `~/.fbc5/keys/debug.keystore` by default) and the password from
+`FB5_KEYSTORE_PASS`. The certificate every build since 1.8.1 must carry has SHA-256
+`8bbbaf92a5962aea54405310af9fa4faa06303db5ce94f9742a337d53067624e`; `SIGNING.md` has the rest.
 
 **Do not build a version for this phone with a different key.** An APK signed with another key will
 not install over the copy already on the phone, and the phone's copy will not install over it either:
