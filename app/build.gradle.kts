@@ -11,14 +11,16 @@ android {
         applicationId = "com.ahmed.fbclean5"
         minSdk = 29
         targetSdk = 34
-        versionCode = 53
-        versionName = "1.8"
+        versionCode = 55
+        versionName = "1.8.1"
     }
 
     // The signing key lives OUTSIDE the project, in private storage on the build machine, so every
     // build is signed with the same key and installs over the previous version without putting the
     // key in the repo. Point FB5_KEYSTORE at it, or leave the default.
-    // SHA-256 of the key this line must keep using: d944bbd95caa2f9f7e7c3c6d1eb8b7daaa5e75aa2f6b1d43a2b4fd760853cfc6
+    // SHA-256 of the key this line must keep using: 8bbbaf92a5962aea54405310af9fa4faa06303db5ce94f9742a337d53067624e
+    // (changed with 1.8.1 on 2026-12-14: the earlier key was not on the build machine, so this build
+    // starts a new key and the phone had to uninstall the old FaceTop once. Keep this one.)
     val keyStorePath: String = System.getenv("FB5_KEYSTORE")
         ?: (System.getProperty("user.home") + "/.fbc5/keys/debug.keystore")
     val keyStorePass: String = System.getenv("FB5_KEYSTORE_PASS") ?: "android"

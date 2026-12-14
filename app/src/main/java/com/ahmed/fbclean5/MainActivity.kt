@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
@@ -15,6 +16,8 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -143,6 +146,15 @@ class MainActivity : Activity() {
     private var atNav = "-"
     private var customView: View? = null
     private var customCb: WebChromeClient.CustomViewCallback? = null
+
+    // The page's open file input, and its camera/microphone question. Both wait on something outside
+    // the app (the system picker, the Android permission dialog), so the callback is kept here and
+    // must be answered exactly once - with null when nothing was picked, or the page's upload button
+    // stays dead until the app is restarted.
+    private var fileCb: ValueCallback<Array<Uri>>? = null
+    private var pendingPerm: PermissionRequest? = null
+    private val REQ_FILE = 3
+    private val REQ_MEDIA = 2
 
     private fun enterFullscreen(view: View, cb: WebChromeClient.CustomViewCallback) {
         if (customView != null) { cb.onCustomViewHidden(); return }
@@ -484,6 +496,62 @@ class MainActivity : Activity() {
         w.webChromeClient = object : WebChromeClient() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterFullscreen(view, callback)
             override fun onHideCustomView() = exitFullscreen()
+
+            // Upload: a photo, a video or any file, through the page's own file input. The system
+            // picker is what he already knows from the official app, so images, videos and files all
+            // arrive through it. A second request while one is open answers the first with null, so
+            // no callback is left hanging.
+            override fun onShowFileChooser(
+                view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams
+            ): Boolean {
+                fileCb?.onReceiveValue(null)
+                fileCb = cb
+                val intent = try { params.createIntent() } catch (e: Exception) { null }
+                if (intent == null) {
+                    fileCb = null
+                    cb.onReceiveValue(null)
+                    return true
+                }
+                return try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_FILE)
+                    true
+                } catch (e: Exception) {
+                    // No picker at all on this device: answer the page, or its upload button is dead.
+                    fileCb = null
+                    cb.onReceiveValue(null)
+                    Toast.makeText(this@MainActivity, "مفيش تطبيق ملفات", Toast.LENGTH_SHORT).show()
+                    true
+                }
+            }
+
+            // Camera and microphone for the page itself (recording a video, a voice note, a call).
+            // Facebook's own hosts only; any other page is denied without a dialog.
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val host = request.origin?.host ?: ""
+                if (host.isEmpty() || allowedHosts.none { host == it || host.endsWith(".$it") }) {
+                    request.deny()
+                    return
+                }
+                val need = ArrayList<String>()
+                for (r in request.resources) when (r) {
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> need.add(Manifest.permission.CAMERA)
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> need.add(Manifest.permission.RECORD_AUDIO)
+                }
+                // Screen capture and anything else the page may ask for is not ours to hand out.
+                if (need.isEmpty()) { request.deny(); return }
+                val missing = need.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                if (missing.isEmpty()) { grantMedia(request); return }
+                // One Android dialog at a time: an older unanswered page request is denied first.
+                pendingPerm?.deny()
+                pendingPerm = request
+                requestPermissions(missing.toTypedArray(), REQ_MEDIA)
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                // The page moved on or closed the input. Nothing left to answer.
+                if (pendingPerm === request) pendingPerm = null
+            }
             // Counted only, never answered here: super returns false, so the WebView shows its own
             // dialog exactly as it did before. The count is what tells the report that a page dialog
             // (a beforeunload guard is one) stood between a navigation and the screen.
@@ -1109,6 +1177,45 @@ class MainActivity : Activity() {
     private fun snap(): String {
         val age = if (lastFinishAt == 0L) -1L else android.os.SystemClock.elapsedRealtime() - lastFinishAt
         return "$loadN/$finN/${age}ms"
+    }
+
+    /**
+     * Answers a page's permission request with only the resources the app is actually allowed to
+     * use. A grant is per resource: a page that asks for camera and microphone gets whichever of the
+     * two he allowed, and a refusal on both is a plain deny, which is what the page expects.
+     */
+    private fun grantMedia(request: PermissionRequest) {
+        val ok = ArrayList<String>()
+        for (r in request.resources) when (r) {
+            PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) ok.add(r)
+            PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) ok.add(r)
+        }
+        if (ok.isEmpty()) request.deny() else request.grant(ok.toTypedArray())
+    }
+
+    // The answer to the Android permission dialog a page's camera/microphone request opened.
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, perms, results)
+        if (code != REQ_MEDIA) return
+        val r = pendingPerm ?: return
+        pendingPerm = null
+        grantMedia(r)
+    }
+
+    // The system picker's answer for a page's file input. A cancel, or a picker that returns nothing,
+    // is answered with null: the page gets its answer either way.
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        if (code == REQ_FILE) {
+            val cb = fileCb
+            fileCb = null
+            cb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data))
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onActivityResult(code, result, data)
     }
 
     override fun onResume() {
