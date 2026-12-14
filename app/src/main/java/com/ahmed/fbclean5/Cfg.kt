@@ -1,8 +1,48 @@
 package com.ahmed.fbclean5
 
 object Cfg {
-    // Desktop Chrome user agent: Facebook refuses/redirects m.facebook.com in embedded views.
-    const val UA = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 " +
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    /** Used only when the WebView's own string carries no "Chrome/" at all. */
+    const val FALLBACK_MAJOR = "124"
+
+    // www.facebook.com, not m.: the page clean.js knows (the row under a post, the reels, the ad
+    // units) is the desktop one, and that is what a user agent without "Mobile" gets.
     const val HOME = "https://www.facebook.com/"
+
+    /**
+     * The user agent the app presents, to the page and to the downloader.
+     *
+     * Facebook will not log a WebView in ("for your account security, logging into Facebook from an
+     * embedded browser is disabled"). A WebView names itself in its user agent three ways: the
+     * "; wv" token, the "Version/4.0" token, and - when the default string is kept - the "Android
+     * WebView" brand in its User-Agent Client Hints. This string carries none of them.
+     *
+     * Its shape is the desktop Chrome form on purpose: it is what Chrome itself sends on Android
+     * with "Request desktop site" on, so Facebook keeps serving the desktop page this app is built
+     * around instead of switching to m.facebook.com, where none of our rules were written.
+     *
+     * The number is not typed in here. It is read from the WebView that is actually installed (its
+     * default user agent carries the Chromium version), so a WebView update cannot leave the app
+     * claiming to be a browser this device is not - which is its own way of being caught.
+     */
+    @Volatile var UA: String = desktopUa(FALLBACK_MAJOR)
+
+    /** Called once, before the first page loads, with WebSettings.getDefaultUserAgent(context). */
+    fun init(webViewDefaultUa: String?) {
+        UA = desktopUa(chromeMajor(webViewDefaultUa) ?: FALLBACK_MAJOR)
+    }
+
+    /** "… Version/4.0 Chrome/143.0.7499.146 Mobile Safari/537.36" -> "143"; null if there is none. */
+    fun chromeMajor(defaultUa: String?): String? {
+        if (defaultUa == null) return null
+        val at = defaultUa.indexOf("Chrome/")
+        if (at < 0) return null
+        var i = at + "Chrome/".length
+        val start = i
+        while (i < defaultUa.length && defaultUa[i].isDigit()) i++
+        return if (i == start) null else defaultUa.substring(start, i)
+    }
+
+    /** The reduced desktop Chrome form: minor, build and patch are 0.0.0 since Chrome 107. */
+    fun desktopUa(major: String): String =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
 }

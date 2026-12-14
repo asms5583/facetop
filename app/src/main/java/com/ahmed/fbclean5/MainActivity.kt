@@ -374,6 +374,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         sp = getSharedPreferences("s", MODE_PRIVATE)
         createN++
+        // The user agent is built from the WebView's own version, so it follows the engine instead of
+        // going stale. It costs nothing here: the WebView is created a few lines below anyway.
+        Cfg.init(android.webkit.WebSettings.getDefaultUserAgent(this))
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
