@@ -17,7 +17,30 @@ zoom was applied to it like any other page.
 - `capTick()` now lifts the caption on that page too. On a page whose caption already sits below the
   player the walker finds no overlapping text and nothing moves.
 
-## 2. Like, comment, share centred, in the order they have
+## 2. Landscape videos on the reel path
+
+His 1:43 report from a reel: `vg=1280x720 pic=72,260,144x81 inner=360x735 fitwhy=landscape`. A
+1280x720 video was being shown 144x81 on a 360-wide screen, because the width fit refused every
+landscape picture. That refusal was there for a real reason - the 8 December profile video that
+already filled the width, where the zoom only grew the box past the screen and could not converge -
+but it refused the opposite case too.
+
+Now the refusal applies only to a landscape picture that already fills the width
+(`r.width >= innerWidth * 0.9`). A landscape picture that spans nothing gets the same width fit as a
+portrait reel, with every existing guard kept: the per-page apply/refusal counters, the per-element
+flags, the tolerances, and one refit per element.
+
+On top of that, a landscape fit is allowed **once per page** (`landscapeDone`): Facebook rebuilds its
+player on that page, and a second landscape fit on the fresh element is exactly the zoom-in-zoom-out
+loop he filmed on 8 December. A rebuilt landscape player is marked `landscape-once` and left alone.
+
+How wide it gets is not guessed: the fit takes the room that is left after the player's siblings -
+on a reel-detail page that is the like/comment/share rail, which does not scale - and then the
+overflow valve corrects once if it still overflows. On his page the rail takes about 144 px of the
+360, so the picture lands near 205 px wide rather than the full 360: the rail sits beside the player,
+and widening past it would put the picture underneath the rail.
+
+## 3. Like, comment, share centred, in the order they have
 
 `centerRows()` runs every fourth tick (3.2 s), looks only at posts near the screen (at most eight),
 finds the row that holds the three buttons, and - only if Facebook already lays it out as a flex
@@ -34,7 +57,9 @@ line - sets `justify-content:center` and gives its cells equal share (`flex:1 1 
 
 ## Tested
 
-- All eight JavaScript harnesses pass with this change: bar-zoom 43/43, fit-oscillation 16/16,
+- All eight JavaScript harnesses pass with this change: bar-zoom 43/43, fit-oscillation 19/19 (three
+  new cases for the landscape rule: fitted once when it spans nothing, never again after a rebuild,
+  never when it already fills the width),
   fit-valve 10/10, reel-height-tick 17/17, reel-size 13/13, restore 33/33, scan ALL PASSED,
   visibility 14/14. They cover the fit machinery this build extends, which is the risky part.
 - The app builds: `gradle assembleRelease test`, 100 JVM tests, 0 failures.
