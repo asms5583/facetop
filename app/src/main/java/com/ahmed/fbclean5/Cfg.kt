@@ -9,6 +9,21 @@ object Cfg {
     const val HOME = "https://www.facebook.com/"
 
     /**
+     * The hosts this app is for. Everything the page layer does - clean.js, harvest, the position
+     * restore, the download sniffer - was written against Facebook's markup, and none of it means
+     * anything on another site: the same words ("Follow", "Suggested for you", /reel/ links) and the
+     * same shapes exist on Instagram, where hiding them removes the post being read.
+     */
+    val HOSTS = listOf("facebook.com", "fb.com", "fbcdn.net", "fbsbx.com")
+
+    /** True for a Facebook page (or a Facebook host), false for anything else and for a bad URL. */
+    fun isFacebook(url: String?): Boolean {
+        if (url == null || url.isEmpty()) return false
+        val h = try { java.net.URI(url).host?.lowercase() } catch (e: Exception) { null } ?: return false
+        return HOSTS.any { h == it || h.endsWith(".$it") }
+    }
+
+    /**
      * The user agent the app presents, to the page and to the downloader.
      *
      * Facebook will not log a WebView in ("for your account security, logging into Facebook from an

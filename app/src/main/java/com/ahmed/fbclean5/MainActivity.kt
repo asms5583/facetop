@@ -207,7 +207,7 @@ class MainActivity : Activity() {
         if (notifyRenderer) cb?.onCustomViewHidden()
     }
 
-    private val allowedHosts = listOf("facebook.com", "fb.com", "fbcdn.net", "fbsbx.com")
+    private val allowedHosts = Cfg.HOSTS
 
     private var onReelNow = false
 
@@ -282,6 +282,9 @@ class MainActivity : Activity() {
      */
     private fun armResumeRestore() {
         if (restorePending || customView != null) return
+        // The saved post is a Facebook post. On any other page there is nothing to find there, and the
+        // pixel fallback would scroll that page to a height that belongs to a different document.
+        if (!Cfg.isFacebook(web.url)) return
         if (savedAnchors().isEmpty()) return
         restoreOnResume = true
         val h = web.handler ?: return
@@ -612,7 +615,8 @@ class MainActivity : Activity() {
                 hideError()
                 cleanInjected = false
                 if (url != null) { lastUrl = url; pageKey = keyOf(url) }
-                view.evaluateJavascript(harvestJs, null)
+                // harvest.js reads Facebook's own page; on any other site it is only noise.
+                if (Cfg.isFacebook(url)) view.evaluateJavascript(harvestJs, null)
                 // Only when the WebView could not take a document-start script: late, but before the
                 // page has finished, which is the best this engine can do.
                 if (agentFallback) view.evaluateJavascript(agentJs, null)
@@ -666,17 +670,24 @@ class MainActivity : Activity() {
                 loadingNow = false
                 lastFinishAt = android.os.SystemClock.elapsedRealtime()
                 if (url != null) { lastUrl = url; pageKey = keyOf(url) }
-                view.evaluateJavascript(harvestJs, null)
-                view.evaluateJavascript("window.__fbcCfg=" + cfgJson() + ";", null)
-                if (!cleanInjected) { cleanInjected = true; view.evaluateJavascript(cleanJs, null) }
-                view.evaluateJavascript("window.__fbcScan&&window.__fbcScan();", null)
-                if (restorePending) {
+                // The whole page layer belongs to Facebook. On any other page it is a set of rules
+                // written for a markup that is not there: its hiding rules match the same words and
+                // the same links on Instagram and take the post being read off the screen, and its
+                // restore looks for a Facebook post that cannot exist there.
+                val fb = Cfg.isFacebook(url)
+                if (fb) {
+                    view.evaluateJavascript(harvestJs, null)
+                    view.evaluateJavascript("window.__fbcCfg=" + cfgJson() + ";", null)
+                    if (!cleanInjected) { cleanInjected = true; view.evaluateJavascript(cleanJs, null) }
+                    view.evaluateJavascript("window.__fbcScan&&window.__fbcScan();", null)
+                }
+                if (fb && restorePending) {
                     restorePending = false
                     restoreOnResume = false   // the launch restore covers this one; never both
                     restoreState = "pending"
                     val json = JSONObject.quote(restoreAnchor)
                     view.evaluateJavascript("window.__fbcRestore&&window.__fbcRestore(JSON.parse($json));", null)
-                } else if (restoreOnResume) {
+                } else if (fb && restoreOnResume) {
                     fireResumeRestore()
                 }
             }
@@ -1301,6 +1312,13 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (customView != null) { exitFullscreen(); return }
+        // A page that is not Facebook's - an Instagram post he opened from a link - has no feed to go
+        // back to. Step back through history as a browser would; loading the feed here would throw the
+        // page away, which is exactly what "the post I was reading is gone" described.
+        if (!Cfg.isFacebook(web.url)) {
+            if (web.canGoBack()) web.goBack() else finish()
+            return
+        }
         val list = web.copyBackForwardList()
         val paths = (0 until list.size).map {
             try { android.net.Uri.parse(list.getItemAtIndex(it).url ?: "").path ?: "" } catch (e: Exception) { "" }

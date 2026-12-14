@@ -57,4 +57,16 @@ class CfgTest {
         assertTrue(ua.startsWith("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"))
         assertTrue(ua.endsWith(".0.0.0 Safari/537.36"))
     }
+
+    @Test fun onlyFacebookPagesGetThePageLayer() {
+        assertTrue(Cfg.isFacebook("https://www.facebook.com/"))
+        assertTrue(Cfg.isFacebook("https://m.facebook.com/groups/1"))
+        assertTrue(Cfg.isFacebook("https://scontent.fcai1-1.fbcdn.net/v/t42/x.mp4"))
+        assertTrue(Cfg.isFacebook("https://fb.com/x"))
+        assertFalse(Cfg.isFacebook("https://www.instagram.com/p/abc/"))
+        assertFalse(Cfg.isFacebook("https://evilfacebook.com/"))
+        assertFalse(Cfg.isFacebook("https://facebook.com.evil.example/"))
+        assertFalse(Cfg.isFacebook(""))
+        assertFalse(Cfg.isFacebook(null))
+    }
 }
