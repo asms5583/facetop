@@ -270,6 +270,16 @@ class MainActivity : Activity() {
     private var resumeDeadN = 0
     private var resumeReloadN = 0
 
+    // The surface, measured in pixels. A page can answer every script, say it is visible and still
+    // draw nothing: what is left on screen then is the window's own background (#18191A), which is
+    // the black screen he reports. PixelCopy is the only way to tell that from a page that is simply
+    // dark, and it is the same call the curtain already uses.
+    private var surfaceCheckN = 0
+    private var surfaceBlackN = 0
+    private var surfaceFixN = 0
+    private var surfaceLayerN = 0
+    private var resumeSurf = ""
+
     /** The one resume restore: the saved post, else the saved place, else nothing. Runs once. */
     private fun fireResumeRestore() {
         if (!restoreOnResume) return
@@ -330,6 +340,88 @@ class MainActivity : Activity() {
             atNav = snap()
             try { web.reload() } catch (_: Exception) {}
         }, deadlineMs)
+    }
+
+    /**
+     * Is anything actually drawn? A small square in the middle of the WebView is copied out of the
+     * window and compared with the window's own background colour. Every pixel that colour means the
+     * page drew nothing there - the screen he is looking at is the app's dark surface, not a page.
+     *
+     * Then two fixes, in order of cost:
+     *  round 0 - a visibility cycle (INVISIBLE, one frame, VISIBLE + invalidate). This re-attaches the
+     *            WebView's layer to the window's compositor, which is what a window that went away and
+     *            came back does not always do by itself. Cheap: one frame of the dark background,
+     *            which is what he was looking at anyway.
+     *  round 1 - a layer-type cycle (software, 120 ms, hardware). Rebuilding the layer forces a full
+     *            repaint of everything on screen. It is the heavier hammer: the software pass draws
+     *            the whole page on the CPU once, so it costs a visible moment on a busy page.
+     * Both rounds only run when the pixels say nothing was drawn, so a normal return is untouched.
+     */
+    private fun checkSurface(round: Int) {
+        if (isFinishing || isDestroyed || !resumed || customView != null) return
+        val v = web
+        if (v.width <= 0 || v.height <= 0) return
+        val size = 24
+        val bmp = try { Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888) } catch (_: Exception) { return }
+        val loc = IntArray(2)
+        try { v.getLocationInWindow(loc) } catch (_: Exception) { bmp.recycle(); return }
+        val x = loc[0] + (v.width - size) / 2
+        val y = loc[1] + (v.height - size) / 2
+        if (x < 0 || y < 0) { bmp.recycle(); return }
+        surfaceCheckN++
+        try {
+            android.view.PixelCopy.request(
+                window, android.graphics.Rect(x, y, x + size, y + size), bmp,
+                { result ->
+                    val blank = result == android.view.PixelCopy.SUCCESS && isWindowBackground(bmp)
+                    bmp.recycle()
+                    if (blank) {
+                        surfaceBlackN++
+                        if (round == 0) {
+                            surfaceFixN++
+                            forceRedraw()
+                            v.postDelayed({ checkSurface(1) }, 800)
+                        } else if (round == 1) {
+                            surfaceLayerN++
+                            forceLayer()
+                        }
+                    }
+                },
+                android.os.Handler(android.os.Looper.getMainLooper())
+            )
+        } catch (_: Exception) { bmp.recycle() }
+    }
+
+    /** Every pixel the window's own background: nothing was drawn over it. */
+    private fun isWindowBackground(b: Bitmap): Boolean {
+        val bg = 0xFF18191A.toInt()
+        for (yy in 0 until b.height) for (xx in 0 until b.width) if (b.getPixel(xx, yy) != bg) return false
+        return true
+    }
+
+    private fun forceRedraw() {
+        try {
+            web.setVisibility(View.INVISIBLE)
+            web.postDelayed({
+                try {
+                    web.setVisibility(View.VISIBLE)
+                    web.invalidate()
+                    web.postInvalidateOnAnimation()
+                } catch (_: Exception) {}
+            }, 48)
+        } catch (_: Exception) {}
+    }
+
+    private fun forceLayer() {
+        try {
+            web.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            web.postDelayed({
+                try {
+                    web.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    web.invalidate()
+                } catch (_: Exception) {}
+            }, 120)
+        } catch (_: Exception) {}
     }
 
     private fun bumpText(d: Int) {
@@ -1105,7 +1197,11 @@ class MainActivity : Activity() {
         val hereHost = hostOf(here)
         val herePath = here.substringAfter(hereHost, "").substringBefore('?').take(24)
         val resumeBit = "url=$hereHost$herePath pause=$pauseHost resume=$resumeHost " +
-            "resume[arm=$resumeArmN fire=$resumeFireN dead=$resumeDeadN reload=$resumeReloadN] "
+            "resume[arm=$resumeArmN fire=$resumeFireN dead=$resumeDeadN reload=$resumeReloadN] " +
+            "surf[check=$surfaceCheckN black=$surfaceBlackN fix=$surfaceFixN layer=$surfaceLayerN " +
+            "atResume:$resumeSurf now:att=${if (web.isAttachedToWindow) 1 else 0} vis=${web.visibility} " +
+            "layer=${web.layerType} focus=${if (web.hasWindowFocus()) 1 else 0} " +
+            "shown=${if (web.isShown) 1 else 0} winVis=${window.decorView.visibility}] "
         val base = "FaceTop report ${info.versionName} (vc${info.longVersionCode}): $resumeBit back=$returnMode " +
             "life[create=$createN rend=$rendN bg=$bgN fsGone=$fullscreenLossN load=$loadN fin=$finN commit=$commitN docs=$docSeenN docAge=${docAge}ms " +
             "reloads[m$reloadMenuN,p$reloadPanelN,r$reloadResumeN,s$reloadSettingsN] home=$homeN " +
@@ -1319,15 +1415,22 @@ class MainActivity : Activity() {
         if (u != null) return
         atResume = snap()
         resumeHost = hostOf(web.url)
+        resumeSurf = "att=${if (web.isAttachedToWindow) 1 else 0} vis=${web.visibility} " +
+            "layer=${web.layerType} focus=${if (web.hasWindowFocus()) 1 else 0} shown=${if (web.isShown) 1 else 0}"
         // A resumed WebView can come back with a surface nobody asked to redraw. Asking is free when
-        // it is already drawing.
+        // it is already drawing; the pixel check below is what decides whether asking was enough.
         try { web.invalidate() } catch (_: Exception) {}
+        // A curtain left over from a document start is a bitmap over the whole page: black if that
+        // bitmap was black. Nothing else on this path can hide the page.
+        hideCurtain()
         // Back from another app, not a permission dialog flicker: arm the one resume restore.
         val bgAtMs = sp.getLong("bgAt", 0L)
         val awayMs = if (bgAtMs > 0) System.currentTimeMillis() - bgAtMs else 0L
         if (awayMs in 1500L..(30 * 60 * 1000L)) {
             armResumeRestore()
             probeAlive()
+            // Give the window a moment to be drawn before judging it.
+            web.postDelayed({ checkSurface(0) }, 600)
         }
         // Coming back to the app is the moment a lost connection is most likely back. If the error
         // panel is up, try once - no permission needed, and no retry loop: the panel only returns if
