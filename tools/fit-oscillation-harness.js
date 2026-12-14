@@ -64,7 +64,7 @@ function player(opts) {
       const left = p.boxLeft + p.dx, w = p.pkW * p.zoom + p.railW;
       return { left, width: w, right: left + w, height: 400 };
     };
-    const v = { __fbcWhy: '', getBoundingClientRect: () => ({ width: 144, height: 256 }),
+    const v = { __fbcWhy: '', getBoundingClientRect: () => ({ width: opts.elW || 144, height: opts.elH || 256 }),
       videoWidth: opts.vw || 0, videoHeight: opts.vh || 0 };
     v.parentElement = box;
     pk.contains = (el) => el === v;
@@ -134,16 +134,30 @@ function world(p, loc) {
   check('no applies were counted', /a=0 /.test(fns.fitState()), fns.fitState());
 }
 
-// C2. His 8 December report line: vg=641x360 on a reel path. Landscape must not be fitted at all.
+// C2. Landscape, from his 14 December report: vg=1280x720, picture 144x81 on a 360 screen. It spans
+// nothing, so the width fit is what it needs - but only once: Facebook rebuilding the player must not
+// zoom it a second time (that was the 8 December loop on a profile video).
 {
   const loc = { pathname: '/reel/3333333333', search: '' };
-  const p = player({ boxLeft: 0, pkW: 200, railW: 100, vw: 641, vh: 360 });
+  const p = player({ boxLeft: 0, pkW: 144, railW: 100, vw: 1280, vh: 720 });
   const fns = world(p, loc);
   fns.fitReels();
-  check('a landscape video on a reel path is never zoomed', p.writes.length === 0, p.writes.join(' | '));
-  check('and it is left with a reason', /landscape/.test(p.v.__fbcWhy), p.v.__fbcWhy);
+  check('a landscape video that spans nothing is fitted', p.writes.some((w) => /^zoom=/.test(w)), p.writes.join(' | '));
+  check('and the reason says landscape', /landscape/.test(p.v.__fbcWhy), p.v.__fbcWhy);
+  const after = p.writes.length;
   for (let t = 0; t < 5; t++) { p.rebuild(); fns.fitReels(); }
-  check('and never zoomed on any later tick either', p.writes.length === 0, p.writes.join(' | '));
+  check('a rebuilt landscape player is not fitted again', p.writes.length === after, p.writes.join(' | '));
+  check('and the fresh element says why', /landscape-once/.test(p.v.__fbcWhy), p.v.__fbcWhy);
+}
+
+// C3. Landscape that already fills the width: the profile video of 8 December. Never fitted.
+{
+  const loc = { pathname: '/reel/4444444444', search: '' };
+  const p = player({ boxLeft: 0, pkW: 340, railW: 20, vw: 641, vh: 360, elW: 340 });
+  const fns = world(p, loc);
+  fns.fitReels();
+  check('a landscape video that fills the width is never zoomed', p.writes.length === 0, p.writes.join(' | '));
+  check('and it is refused for that reason', /landscape-wide/.test(p.v.__fbcWhy), p.v.__fbcWhy);
 }
 
 // D. The report line keeps the shape his reports depend on.

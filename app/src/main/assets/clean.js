@@ -153,6 +153,9 @@
   // element each time. So the page itself is counted: three applies or two refusals on one path and
   // this page is left to Facebook until the path changes.
   var fitSeen = null, fitApplies = 0, fitRefusals = 0, fitDead = null;
+  // The one landscape fit a page is allowed. Facebook rebuilds its player on this page, and a second
+  // landscape fit on the fresh element is exactly the zoom-in-zoom-out loop he filmed on 8 December.
+  var landscapeDone = null;
   function fitHere() { return location.pathname + location.search; }
   function fitRefused() {
     fitRefusals++;
@@ -167,7 +170,7 @@
   function fitReels() {
     if (!C.fit) return;
     var here = fitHere();
-    if (here !== fitSeen) { fitSeen = here; fitApplies = 0; fitRefusals = 0; fitDead = null; }
+    if (here !== fitSeen) { fitSeen = here; fitApplies = 0; fitRefusals = 0; fitDead = null; landscapeDone = null; }
     if (fitDead === here) return;
     var vs = document.querySelectorAll('video');
     for (var i = 0; i < vs.length; i++) {
@@ -175,7 +178,7 @@
       var f = v.__fbcFit;
       if (f) { // safety valve: undo if anything leaves the screen or we left the reel
         var lb = f.pk.getBoundingClientRect(), re = rightEdge(f.box);
-        if (!onReelPath()) { undoFit(v); v.__fbcBad = 1; v.__fbcWhy = 'left-reel'; }
+        if (!onReelPath() && !onVideoPage()) { undoFit(v); v.__fbcBad = 1; v.__fbcWhy = 'left-reel'; }
         // Tolerances, not real overflow: a player that ends up within a pixel or two of the screen
         // edge is fine and must not be thrown away. His 5.26 report measured tw=357 of a 360 screen
         // and the old innerWidth-4 gate (356) discarded a fit that had already widened 144 to 278.
@@ -210,15 +213,29 @@
         }
         continue;
       }
-      if (v.__fbcBad || !onReelPath()) continue;
+      if (v.__fbcBad || (!onReelPath() && !onVideoPage())) continue;
       if (r.width < 60 || r.bottom < 0 || r.top > innerHeight) continue;
       // His report line on a profile video: vg=641x360 (landscape), k=1.55, tw=420 on a 360 screen,
-      // fitwhy=refit, picture left at 223x125. The fit exists to widen a portrait reel whose side
-      // buttons eat the width. A landscape picture already spans the width, so the zoom only grows
-      // the box past the screen edge, the refit cannot converge because the rail does not scale, and
-      // the next tick does it all again. Landscape is left to Facebook, exactly like the height rule.
+      // fitwhy=refit, picture left at 223x125. That landscape picture already spanned the width, so
+      // the zoom only grew the box past the screen edge, the refit could not converge because the
+      // rail does not scale, and the next tick did it all again. Landscape was refused outright
+      // because of it - which also refused the opposite case, a landscape reel left at 144x81 on a
+      // 360 screen (his 1:43 report: vg=1280x720, pic=72,260,144x81, fitwhy=landscape). A picture
+      // that spans nothing is exactly what the width fit is for, so the refusal now applies only to
+      // a landscape picture that already fills the width.
       var vw0 = v.videoWidth || 0, vh0 = v.videoHeight || 0;
-      if (vw0 && vh0 && vh0 <= vw0) { v.__fbcBad = 1; v.__fbcWhy = 'landscape vg=' + vw0 + 'x' + vh0; continue; }
+      var landscape = !!(vw0 && vh0 && vh0 <= vw0);
+      if (landscape) {
+        if (r.width >= innerWidth * 0.9) {
+          v.__fbcBad = 1; v.__fbcWhy = 'landscape-wide vg=' + vw0 + 'x' + vh0;
+          continue;
+        }
+        // One landscape fit per page, so a player Facebook rebuilds cannot zoom twice.
+        if (landscapeDone === here) {
+          v.__fbcBad = 1; v.__fbcWhy = 'landscape-once vg=' + vw0 + 'x' + vh0;
+          continue;
+        }
+      }
       var el = v.parentElement, n = 0, box = null, b = null;
       while (el && el !== document.body && n < 14) {
         b = el.getBoundingClientRect();
@@ -250,8 +267,9 @@
       pk.style.zoom = String(Math.round(k * 100) / 100);
       pk.style.flexShrink = '0';
       for (var u = 0; u < ups.length; u++) ups[u].el.style.setProperty('width', 'max-content');
-      v.__fbcWhy = 'applied';
+      v.__fbcWhy = 'applied' + (landscape ? ' landscape' : '');
       v.__fbcWrap = box;
+      if (landscape) landscapeDone = here;
       fitApplied();
     }
   }
@@ -494,6 +512,11 @@
   function fbcVideoPath() {
     try { return /^\/(reel|reels|watch|videos?|video\.php)/.test(location.pathname); } catch (x) { return false; }
   }
+  // A video he opened that is not the reels player: the permalink page (/videos/…, /watch/…,
+  // /video.php). It has the reels player's two problems - Facebook's box is narrower than the screen
+  // and its caption sits over the picture - and, until 1.8.8, none of the rules that fix them ran
+  // there: the fit and the caption lift were both gated on the reels path.
+  function onVideoPage() { return fbcVideoPath() && !onReelPath(); }
   function fbcHomePath() {
     try { return /^\/(home\.php)?\/?$/.test(location.pathname); } catch (x) { return false; }
   }
@@ -702,7 +725,10 @@
   var capN = 0;
   function capTick() {
     try {
-      if (!isReel() || document.fullscreenElement) return;
+      // A video page is not a reel, but its caption sits over the picture exactly the same way, so it
+      // gets the same lift. On a page whose caption is already below the player the walker finds no
+      // overlapping text and nothing moves.
+      if (!(isReel() || onVideoPage()) || document.fullscreenElement) return;
       var v = mainVideo(); if (!v) return;
       var vr = v.getBoundingClientRect();
       var box = v; for (var k = 0; k < 8 && box.parentElement; k++) { box = box.parentElement; var br = box.getBoundingClientRect(); if (br.width >= vr.width + 60) break; }
@@ -737,15 +763,70 @@
   }
   window.__fbcCapN = function () { return capN; };
 
-  // Zoom out the whole page (100 = off). Not applied on reels.
+  // Zoom out the whole page (100 = off). Not applied on reels, and not on a video page either: the
+  // page zoom shrinks the player with everything else, which is half of "the video is small there".
   function pageZoom() {
     try {
       var z = (C.pz || 100) / 100, de = document.documentElement;
-      var want = (onReelPath() || z >= 1) ? '' : String(z);
+      var want = (onReelPath() || onVideoPage() || z >= 1) ? '' : String(z);
       if (de.style.zoom !== want) de.style.zoom = want;
     } catch (x) {}
   }
   pageZoom();
+
+  // ---- like, comment, share: centred, in the order they already have (2026-12-14) ----
+  // He asked for the three to sit centred under a post, without reordering them. Only the row's own
+  // layout is written: the buttons are never moved in the page, so their order and their handlers
+  // cannot change. Facebook lays the row out as a flex line across the post, so centring means its
+  // three cells share the line evenly instead of hugging its ends. A row that is not already a flex
+  // line is left alone - forcing one would rebuild Facebook's own layout to no purpose.
+  var ROW_LIKE = ['Like', 'أعجبني', 'إعجاب'];
+  var ROW_CMT = ['Comment', 'تعليق'];
+  var ROW_SHR = ['Share', 'مشاركة'];
+  var rowFound = 0, rowSet = 0, rowWhy = '-';
+  function actBtn(root, labels) {
+    var bs = root.querySelectorAll('[role="button"],[aria-label]');
+    for (var i = 0; i < bs.length && i < 80; i++) {
+      var l = bs[i].getAttribute('aria-label') || '';
+      if (!l || l.length > 20) continue;
+      for (var j = 0; j < labels.length; j++) if (l === labels[j]) return bs[i];
+    }
+    return null;
+  }
+  function centerOne(article) {
+    if (!article || article.__fbcRow) return;
+    var like = actBtn(article, ROW_LIKE), cmt = actBtn(article, ROW_CMT), shr = actBtn(article, ROW_SHR);
+    if (!like || !cmt || !shr) { rowWhy = 'missing'; return; }
+    // The row is the smallest ancestor of the three that holds all of them and is not the post.
+    var row = like, n = 0;
+    while (row && row !== article && n < 8 && !(row.contains(cmt) && row.contains(shr))) { row = row.parentElement; n++; }
+    if (!row || row === article || !row.contains(cmt) || !row.contains(shr)) { rowWhy = 'norow'; return; }
+    var disp = '';
+    try { disp = getComputedStyle(row).display || ''; } catch (x) {}
+    article.__fbcRow = 1;
+    if (disp.indexOf('flex') < 0) { rowWhy = 'notflex:' + disp; return; }
+    rowFound++;
+    row.style.setProperty('justify-content', 'center', 'important');
+    var cells = row.children;
+    for (var i = 0; i < cells.length; i++) {
+      cells[i].style.setProperty('flex', '1 1 0', 'important');
+      cells[i].style.setProperty('min-width', '0', 'important');
+    }
+    rowSet++;
+    rowWhy = 'ok';
+  }
+  // Only the posts near the screen, and at most eight of them per pass: this runs on the same tick
+  // as everything else and must not become the reason the feed stutters.
+  function centerRows() {
+    var arts = document.querySelectorAll(SEL), n = 0;
+    for (var i = 0; i < arts.length && n < 8; i++) {
+      var r;
+      try { r = arts[i].getBoundingClientRect(); } catch (x) { continue; }
+      if (r.bottom < -200 || r.top > innerHeight + 200) continue;
+      n++;
+      try { centerOne(arts[i]); } catch (x) {}
+    }
+  }
 
   // One shared 800 ms tick for reels/bar/caption/page-zoom instead of four separate timers,
   // so the page has less main-thread work while the feed scrolls.
@@ -755,8 +836,9 @@
     tickN++;
     try { reelState(); pageZoom(); barTick(); } catch (x) {}
     try { reelHeight(); } catch (x) {}
-    if (onReelPath() && (tickN % 2) === 0) { try { fitReels(); } catch (x) {} }
+    if ((onReelPath() || onVideoPage()) && (tickN % 2) === 0) { try { fitReels(); } catch (x) {} }
     if (C.fit) { try { capTick(); } catch (x) {} }
+    if ((tickN % 4) === 0) { try { centerRows(); } catch (x) {} }
   }, 800);
 
   // ---------- what the page itself does, counted for the report ----------
@@ -883,6 +965,7 @@
       ' dark=' + (C.dark ? 1 : 0) + ' bold=' + (C.bold ? 1 : 0) + ' textzoomAtLoad=' + (C.tz || '') +
       ' noreload=' + (C.noreload !== false ? 1 : 0) + '/vis=' + visBlocked +
       ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' videos=' + all +
+      ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' w=' + rowWhy + ']' +
       ' harvest=' + (window.__fbcHStats ? (window.__fbcHStats.n + '/' + Math.round(window.__fbcHStats.bytes / 1024) + 'KB/' + Math.round(window.__fbcHStats.ms) + 'ms') : 'off');
     if (!best) return out + ' taps=[' + taps.join(' ; ') + '] visible=none';
     var chain = [], el = best, n = 0, zbox = '';
