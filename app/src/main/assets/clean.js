@@ -1057,10 +1057,19 @@
   function resumeFallback() {
     var y = window.__fbcSavedY || 0, h = window.__fbcSavedH || 0;
     if (!(y > 0)) return;
-    var now = 0;
-    try { now = document.documentElement.scrollHeight || 0; } catch (e) {}
+    var now = 0, view = 0;
+    try {
+      now = document.documentElement.scrollHeight || 0;
+      view = window.innerHeight || 0;
+    } catch (e) {}
+    // A document that does not scroll has no place to put him: scrolling it only moves the page off
+    // its own content, which is how a return ended on an empty dark screen.
+    if (now > 0 && view > 0 && now - view < 40) return;
     var target = y;
     if (h > 0 && now > 0 && Math.abs(now - h) > h * 0.2) target = Math.round(y / h * now);
+    var max = now > 0 && view > 0 ? Math.max(0, now - view) : target;
+    if (target > max) target = max;
+    if (!(target > 0)) return;
     try { window.scrollTo(0, target); } catch (e) {}
   }
 

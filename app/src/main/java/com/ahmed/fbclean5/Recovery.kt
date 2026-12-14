@@ -19,13 +19,7 @@ fun hostOf(url: String?): String {
     return if (h.contains(':')) h.substringBefore(':') else h
 }
 
-fun isFacebookUrl(url: String?): Boolean {
-    val h = hostOf(url)
-    if (h.isEmpty()) return false
-    return FACEBOOK_HOSTS.any { h == it || h.endsWith(".$it") }
-}
-
-private val FACEBOOK_HOSTS = listOf("facebook.com", "fb.com", "fbcdn.net", "fbsbx.com")
+fun isFacebookUrl(url: String?): Boolean = Cfg.isFacebook(url)
 
 /** [pageUrl] when it may be reloaded, else [home]. [lastLossAtMillis] null when this is the first. */
 fun rendererRecoveryUrl(

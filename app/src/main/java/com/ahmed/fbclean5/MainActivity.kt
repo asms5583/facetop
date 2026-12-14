@@ -261,10 +261,20 @@ class MainActivity : Activity() {
     // it never does, shortly after the return), then never again until the next return.
     private var restoreOnResume = false
 
+    // The resume path, as numbers, because that is the only way a report can say which site he was
+    // on and whether the page was alive when he came back. hostOf() is Recovery.kt's own parser.
+    private var pauseHost = ""
+    private var resumeHost = ""
+    private var resumeArmN = 0
+    private var resumeFireN = 0
+    private var resumeDeadN = 0
+    private var resumeReloadN = 0
+
     /** The one resume restore: the saved post, else the saved place, else nothing. Runs once. */
     private fun fireResumeRestore() {
         if (!restoreOnResume) return
         restoreOnResume = false
+        resumeFireN++
         val a = savedAnchors()
         if (a.isEmpty()) return
         restoreState = "resume/pending"
@@ -287,9 +297,39 @@ class MainActivity : Activity() {
         if (!Cfg.isFacebook(web.url)) return
         if (savedAnchors().isEmpty()) return
         restoreOnResume = true
+        resumeArmN++
         val h = web.handler ?: return
         h.postDelayed({ if (restoreOnResume && !loadingNow) fireResumeRestore() }, 1200)
         h.postDelayed({ fireResumeRestore() }, 4500)
+    }
+
+    /**
+     * Is the page still running? A WebView that came back from the background can hold a page whose
+     * renderer is frozen: the surface is never drawn again, and every script the app sends is queued
+     * and never answered. That is a black screen with no way out, so it is worth one question.
+     *
+     * The question is trivial (the literal 1) and the answer has 1.5 s to arrive. No answer, while
+     * the app is still in front and the page has not changed under us, means the page is not running:
+     * reload it once, with the saved place armed so he lands where he was. A slow page that does
+     * answer is never touched, which is the rule that stopped the reloads he complained about.
+     */
+    private fun probeAlive(deadlineMs: Long = 1500) {
+        if (loadingNow) return
+        val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+        val atUrl = web.url
+        try { web.evaluateJavascript("1", { answered.set(true) }) } catch (_: Exception) { return }
+        web.postDelayed({
+            if (answered.get() || isFinishing || isDestroyed || !resumed) return@postDelayed
+            if (web.url != atUrl) return@postDelayed
+            resumeDeadN++
+            resumeReloadN++
+            restoreAnchor = savedAnchors()
+            restorePending = restoreAnchor.isNotEmpty()
+            restoreOnResume = false
+            restoreState = "resume/reload"
+            atNav = snap()
+            try { web.reload() } catch (_: Exception) {}
+        }, deadlineMs)
     }
 
     private fun bumpText(d: Int) {
@@ -1061,7 +1101,12 @@ class MainActivity : Activity() {
         val since = if (lastDocReqAt == 0L) -1L else android.os.SystemClock.elapsedRealtime() - lastDocReqAt
         val reqsSince = reqN.get() - reqsAtLastDoc
         val stall = if (open > 0 && since > 8000) 1 else 0
-        val base = "FaceTop report ${info.versionName} (vc${info.longVersionCode}): back=$returnMode " +
+        val here = web.url ?: ""
+        val hereHost = hostOf(here)
+        val herePath = here.substringAfter(hereHost, "").substringBefore('?').take(24)
+        val resumeBit = "url=$hereHost$herePath pause=$pauseHost resume=$resumeHost " +
+            "resume[arm=$resumeArmN fire=$resumeFireN dead=$resumeDeadN reload=$resumeReloadN] "
+        val base = "FaceTop report ${info.versionName} (vc${info.longVersionCode}): $resumeBit back=$returnMode " +
             "life[create=$createN rend=$rendN bg=$bgN fsGone=$fullscreenLossN load=$loadN fin=$finN commit=$commitN docs=$docSeenN docAge=${docAge}ms " +
             "reloads[m$reloadMenuN,p$reloadPanelN,r$reloadResumeN,s$reloadSettingsN] home=$homeN " +
             "panel=$panelAtResume dialog=$dialogN/$dialogKind] " +
@@ -1073,7 +1118,14 @@ class MainActivity : Activity() {
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
             "progressive=${Sniffer.allVideos().count { it.progressive }} audioSeen=${Sniffer.audioCount()} codecs[${Manifests.codecSummary()}] pick[$lastPick]"
-        web.evaluateJavascript("(window.__fbcMeasure?window.__fbcMeasure():'no-measure')") { res ->
+        val probe = "(function(){try{return (window.__fbcMeasure?window.__fbcMeasure():'no-measure')" +
+            "+' live[host='+location.host+' path='+location.pathname.slice(0,20)" +
+            "+' realvis='+((window.__fbcVis&&window.__fbcVis().state)||'-')" +
+            "+' rs='+document.readyState+' y='+Math.round(window.scrollY||0)" +
+            "+' sh='+Math.round(document.documentElement.scrollHeight||0)+' ih='+window.innerHeight" +
+            "+' fbc='+(window.__fbc5?1:0)+' vids='+document.querySelectorAll('video').length+']'}" +
+            "catch(e){return 'probe-failed'}})()"
+        web.evaluateJavascript(probe) { res ->
             val r = base + " textzoomNow=${web.settings.textZoom} page[" + (res ?: "").trim('"') + "]"
             val cm = getSystemService(android.content.ClipboardManager::class.java)
             cm.setPrimaryClip(android.content.ClipData.newPlainText("r", r))
@@ -1266,10 +1318,17 @@ class MainActivity : Activity() {
         try { web.onResume() } catch (_: Exception) {}
         if (u != null) return
         atResume = snap()
+        resumeHost = hostOf(web.url)
+        // A resumed WebView can come back with a surface nobody asked to redraw. Asking is free when
+        // it is already drawing.
+        try { web.invalidate() } catch (_: Exception) {}
         // Back from another app, not a permission dialog flicker: arm the one resume restore.
         val bgAtMs = sp.getLong("bgAt", 0L)
         val awayMs = if (bgAtMs > 0) System.currentTimeMillis() - bgAtMs else 0L
-        if (awayMs in 1500L..(30 * 60 * 1000L)) armResumeRestore()
+        if (awayMs in 1500L..(30 * 60 * 1000L)) {
+            armResumeRestore()
+            probeAlive()
+        }
         // Coming back to the app is the moment a lost connection is most likely back. If the error
         // panel is up, try once - no permission needed, and no retry loop: the panel only returns if
         // the page still cannot be reached. The panel is not hidden here: onPageStarted hides it, so a
@@ -1297,6 +1356,7 @@ class MainActivity : Activity() {
         hideCurtain()
         captureCurtain()
         bgN++
+        pauseHost = hostOf(web.url)
         // WebView.onPause is best effort and does not pause JavaScript.
         try { web.onPause() } catch (_: Exception) {}
         // How long he was away, so the report says whether the screen was rebuilt or the process died.

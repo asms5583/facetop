@@ -17,9 +17,11 @@ object Cfg {
     val HOSTS = listOf("facebook.com", "fb.com", "fbcdn.net", "fbsbx.com")
 
     /** True for a Facebook page (or a Facebook host), false for anything else and for a bad URL. */
-    fun isFacebook(url: String?): Boolean {
-        if (url == null || url.isEmpty()) return false
-        val h = try { java.net.URI(url).host?.lowercase() } catch (e: Exception) { null } ?: return false
+    fun isFacebook(url: String?): Boolean = isFacebookHost(hostOf(url))
+
+    fun isFacebookHost(host: String?): Boolean {
+        if (host.isNullOrEmpty()) return false
+        val h = host.lowercase()
         return HOSTS.any { h == it || h.endsWith(".$it") }
     }
 

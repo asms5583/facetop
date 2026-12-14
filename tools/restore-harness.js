@@ -253,6 +253,29 @@ function check(name, ok, detail) {
     check('a longer feed scales the fallback', w.toCalls[w.toCalls.length - 1] === 7200, JSON.stringify(w.toCalls) + ' status=' + w.status);
   }
   {
+    // A document that does not scroll (a single post, a photo viewer): there is no place to put him,
+    // and scrolling it walks the page off its own content - the empty dark screen he reported.
+    const w = makeWorld();
+    w.addArticle('/posts/7777777777', 0);
+    w.document.documentElement = { scrollHeight: 800 };
+    w.win.__fbcRestoreResume([{ k: '/posts/2222222222', f: '', off: 0 }], 2400, 6000);
+    await wait(15600);
+    check('a document that does not scroll is left alone', w.toCalls.filter((y) => y !== 0).length === 0,
+      JSON.stringify(w.toCalls) + ' status=' + w.status);
+  }
+  {
+    // The feed is shorter than the saved pixel but still scrolls: land at its end, not past it.
+    const w = makeWorld();
+    w.addArticle('/posts/7777777777', 0);
+    w.document.documentElement = { scrollHeight: 1600 };
+    // 5000 of a 6000-tall list, in a list that is now 1600 tall: the fraction alone would put him at
+    // 1333, which is past the end (1600 - 800).
+    w.win.__fbcRestoreResume([{ k: '/posts/2222222222', f: '', off: 0 }], 5000, 6000);
+    await wait(15600);
+    check('the fallback never goes past the end of the page', w.toCalls[w.toCalls.length - 1] === 800,
+      JSON.stringify(w.toCalls) + ' status=' + w.status);
+  }
+  {
     // He touched the page before the poll gave up: no jump under his finger.
     const w = makeWorld();
     w.addArticle('/posts/7777777777', 0);
