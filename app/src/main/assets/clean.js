@@ -509,8 +509,11 @@
   function fbcInArticle(v) {
     try { return !!v.closest('[role="article"]'); } catch (x) { return false; }
   }
+  // The path must END at the word: a page or profile named /videogames, /watchdogs.eg or /reelstudio is
+  // not a video. Until 1.8.8 only the bar asked this question; onVideoPage() made it also switch off the
+  // page zoom and start the width fit, so such a page lost both.
   function fbcVideoPath() {
-    try { return /^\/(reel|reels|watch|videos?|video\.php)/.test(location.pathname); } catch (x) { return false; }
+    try { return /^\/(reel|reels|watch|videos?)(\/|$)|^\/video\.php/.test(location.pathname); } catch (x) { return false; }
   }
   // A video he opened that is not the reels player: the permalink page (/videos/…, /watch/…,
   // /video.php). It has the reels player's two problems - Facebook's box is narrower than the screen

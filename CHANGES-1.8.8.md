@@ -55,6 +55,15 @@ line - sets `justify-content:center` and gives its cells equal share (`flex:1 1 
   (`ok`, `missing`, `norow`, `notflex:<display>`), so the next report says whether the row was even
   recognised.
 
+## 4. Review fixes (made before this build was cut, no version bump)
+
+- **The video path ends at the word.** `fbcVideoPath()` matched `/watch`, `/video`, `/reel` as a prefix,
+  so a page or profile called `/videogames`, `/watchdogs.eg` or `/reelstudio` counted as a video. Until
+  1.8.8 only the strip asked that; `onVideoPage()` made the same answer switch off the page zoom and
+  start the width fit, so such a page lost his zoom and had its videos resized. Now the path must end
+  there (`/watch`, `/watch/`, `/videos/…`, `/video.php`, `/reel/…` all still match).
+  `tools/video-path-caption-harness.js` covers it, and fails on the 1.8.8 file.
+
 ## Tested
 
 - All eight JavaScript harnesses pass with this change: bar-zoom 43/43, fit-oscillation 19/19 (three
