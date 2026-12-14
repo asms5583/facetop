@@ -280,6 +280,11 @@ class MainActivity : Activity() {
     private var surfaceLayerN = 0
     private var resumeSurf = ""
 
+    // The link shim: how often a destination was opened instead of the shim page, and how often the
+    // app had to step back off one.
+    private var shimOpenN = 0
+    private var shimBackN = 0
+
     /** The one resume restore: the saved post, else the saved place, else nothing. Runs once. */
     private fun fireResumeRestore() {
         if (!restoreOnResume) return
@@ -362,34 +367,49 @@ class MainActivity : Activity() {
         val v = web
         if (v.width <= 0 || v.height <= 0) return
         val size = 24
-        val bmp = try { Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888) } catch (_: Exception) { return }
         val loc = IntArray(2)
-        try { v.getLocationInWindow(loc) } catch (_: Exception) { bmp.recycle(); return }
-        val x = loc[0] + (v.width - size) / 2
-        val y = loc[1] + (v.height - size) / 2
-        if (x < 0 || y < 0) { bmp.recycle(); return }
+        try { v.getLocationInWindow(loc) } catch (_: Exception) { return }
+        // Three samples down the middle of the page, not one: a page can leave its own centre empty
+        // (a photo with margins, a column layout) and still be drawing. Every one of them has to be
+        // the window's background before the screen counts as empty.
+        val rects = ArrayList<android.graphics.Rect>(3)
+        for (f in doubleArrayOf(0.25, 0.5, 0.75)) {
+            val cx = loc[0] + v.width / 2
+            val cy = loc[1] + (v.height * f).toInt()
+            val left = (cx - size / 2).coerceAtLeast(0)
+            val top = (cy - size / 2).coerceAtLeast(0)
+            if (left + size > v.width + loc[0] || top + size > v.height + loc[1]) continue
+            rects.add(android.graphics.Rect(left, top, left + size, top + size))
+        }
+        if (rects.isEmpty()) return
         surfaceCheckN++
-        try {
-            android.view.PixelCopy.request(
-                window, android.graphics.Rect(x, y, x + size, y + size), bmp,
-                { result ->
-                    val blank = result == android.view.PixelCopy.SUCCESS && isWindowBackground(bmp)
+        val left = java.util.concurrent.atomic.AtomicInteger(rects.size)
+        val allBlank = java.util.concurrent.atomic.AtomicBoolean(true)
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        for (r in rects) {
+            val bmp = try { Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888) } catch (_: Exception) { continue }
+            try {
+                android.view.PixelCopy.request(window, r, bmp, { result ->
+                    if (result != android.view.PixelCopy.SUCCESS || !isWindowBackground(bmp)) allBlank.set(false)
                     bmp.recycle()
-                    if (blank) {
-                        surfaceBlackN++
-                        if (round == 0) {
-                            surfaceFixN++
-                            forceRedraw()
-                            v.postDelayed({ checkSurface(1) }, 800)
-                        } else if (round == 1) {
-                            surfaceLayerN++
-                            forceLayer()
-                        }
-                    }
-                },
-                android.os.Handler(android.os.Looper.getMainLooper())
-            )
-        } catch (_: Exception) { bmp.recycle() }
+                    if (left.decrementAndGet() == 0) onSurfaceResult(allBlank.get(), round)
+                }, handler)
+            } catch (_: Exception) { bmp.recycle() }
+        }
+    }
+
+    /** What the pixel check found: an empty screen gets one redraw, then one layer rebuild. */
+    private fun onSurfaceResult(blank: Boolean, round: Int) {
+        if (!blank) return
+        surfaceBlackN++
+        if (round == 0) {
+            surfaceFixN++
+            forceRedraw()
+            web.postDelayed({ checkSurface(1) }, 800)
+        } else if (round == 1) {
+            surfaceLayerN++
+            forceLayer()
+        }
     }
 
     /** Every pixel the window's own background: nothing was drawn over it. */
@@ -806,6 +826,14 @@ class MainActivity : Activity() {
                 // written for a markup that is not there: its hiding rules match the same words and
                 // the same links on Instagram and take the post being read off the screen, and its
                 // restore looks for a Facebook post that cannot exist there.
+                // If a shim page ever does get shown, step off it: it has nothing to draw, and the
+                // screen it leaves is the app's dark background. Twice at most, so a history full of
+                // shims cannot become a loop.
+                if (url != null && Shim.isShim(url) && shimBackN < 2 && web.canGoBack()) {
+                    shimBackN++
+                    web.goBack()
+                    return
+                }
                 val fb = Cfg.isFacebook(url)
                 if (fb) {
                     view.evaluateJavascript(harvestJs, null)
@@ -872,9 +900,18 @@ class MainActivity : Activity() {
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val host = request.url.host ?: return openExternal(request.url.toString())
+                val s = request.url.toString()
+                // The link shim is a redirect, not a page. Letting the WebView load it and then
+                // handing the redirect to Chrome left the app sitting on the shim's empty document,
+                // which is the black screen. Its destination is opened instead, and the page he was
+                // reading stays where it was.
+                if (Shim.isShim(s)) {
+                    val t = Shim.target(s)
+                    if (t != null) { shimOpenN++; openExternal(t); return true }
+                }
+                val host = request.url.host ?: return openExternal(s)
                 if (allowedHosts.any { host == it || host.endsWith(".$it") }) return false
-                openExternal(request.url.toString())
+                openExternal(s)
                 return true
             }
 
@@ -1198,6 +1235,7 @@ class MainActivity : Activity() {
         val herePath = here.substringAfter(hereHost, "").substringBefore('?').take(24)
         val resumeBit = "url=$hereHost$herePath pause=$pauseHost resume=$resumeHost " +
             "resume[arm=$resumeArmN fire=$resumeFireN dead=$resumeDeadN reload=$resumeReloadN] " +
+            "shim[open=$shimOpenN back=$shimBackN] " +
             "surf[check=$surfaceCheckN black=$surfaceBlackN fix=$surfaceFixN layer=$surfaceLayerN " +
             "atResume:$resumeSurf now:att=${if (web.isAttachedToWindow) 1 else 0} vis=${web.visibility} " +
             "layer=${web.layerType} focus=${if (web.hasWindowFocus()) 1 else 0} " +
