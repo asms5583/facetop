@@ -523,6 +523,19 @@ class MainActivity : Activity() {
             }
         }
 
+        /**
+         * How tall the bar docked at the bottom of the page is, in CSS px (0 = there is none). The
+         * menu button is anchored above it instead of at a fixed height: 120 dp is right on the feed,
+         * where Facebook's comment composer sits there, and wrong on a reel page, where nothing does.
+         */
+        @JavascriptInterface
+        fun chrome(h: Int) {
+            if (h < 0 || h > 400) return
+            if (h == chromeH) return
+            chromeH = h
+            runOnUiThread { try { placeMenu() } catch (_: Exception) {} }
+        }
+
         @JavascriptInterface
         fun reel(on: Boolean) {
             runOnUiThread {
@@ -580,6 +593,7 @@ class MainActivity : Activity() {
 
         val d = resources.displayMetrics.density
         val fab = TextView(this).apply {
+            fabView = this
             text = "⋯"; textSize = 22f; setTextColor(0xFFFFFFFF.toInt()); gravity = android.view.Gravity.CENTER
             background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
             setOnClickListener {
@@ -600,8 +614,8 @@ class MainActivity : Activity() {
         // (about 48 dp). 120 dp clears both with a gap of its own, which is what makes the button read
         // as separate rather than as part of the bar, and it keeps the same corner at the same size.
         // 14 dp was inside the composer row, which is where he was pressing it by accident.
-        val menuLiftDp = 120
-        lp.setMargins((8 * d).toInt(), 0, 0, (menuLiftDp * d).toInt())
+        lp.setMargins((8 * d).toInt(), 0, 0, (menuLiftDp(d, 0) * d).toInt())
+        fabLp = lp
         frame.addView(fab, lp)
         setContentView(root)
 
@@ -958,6 +972,33 @@ class MainActivity : Activity() {
     // Hosts that never carry page content live in Block.kt, with their own tests. These counters run
     // on the interception threads, so they are atomic and the host set is synchronized.
     private val blockedN = AtomicInteger(0)
+    // The menu button's place depends on what is under it. chromeH is the height of the bar the page
+    // reports at the bottom of the screen, in CSS px; 0 means there is none.
+    @Volatile private var chromeH = 0
+    private var lastDlWhy = "none"
+    private var fabView: TextView? = null
+    private var fabLp: android.widget.FrameLayout.LayoutParams? = null
+    private var menuInsetDp = 120
+    private var menuSrc = "composer"
+
+    /** Where the menu button sits: above a bottom bar when there is one, in the corner when there is not. */
+    private fun menuLiftDp(d: Float, h: Int): Int {
+        val has = h > 0
+        menuSrc = if (has) "composer" else "corner"
+        val inset = if (has) Math.max(120, Math.round(h + 8f)) else 8
+        menuInsetDp = inset
+        return inset
+    }
+
+    private fun placeMenu() {
+        val v = fabView ?: return
+        val lp = fabLp ?: return
+        val d = resources.displayMetrics.density
+        val want = (menuLiftDp(d, chromeH) * d).toInt()
+        if (lp.bottomMargin == want) return
+        lp.bottomMargin = want
+        v.layoutParams = lp
+    }
     private val reqN = AtomicInteger(0)
     private val otherHosts = Collections.synchronizedSet(LinkedHashSet<String>())
 
@@ -1164,7 +1205,10 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         val cands = ArrayList<Pick.Cand>()
         for (v in vids) {
-            val g = Manifests.groupsFor(Manifests.pathOf(v.url)).lastOrNull() ?: continue
+            // Every group Facebook published for this video, not only the newest one: a reel can be
+            // offered as an AV1 manifest and an H.264 manifest at once, and taking only the last one
+            // is how the app came to refuse a video it could have downloaded.
+            val g = Manifests.mergeGroups(Manifests.groupsFor(Manifests.pathOf(v.url))) ?: continue
             cands.add(Pick.Cand(v.seq, g.dur, v.lastSeg, g))
         }
         val pick = Pick.choose(cands, onScreen, now)
@@ -1256,7 +1300,7 @@ class MainActivity : Activity() {
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
-            "restore=$restoreState blk=${blockedN.get()} " + hostBit +
+            "restore=$restoreState blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
             "progressive=${Sniffer.allVideos().count { it.progressive }} audioSeen=${Sniffer.audioCount()} codecs[${Manifests.codecSummary()}] pick[$lastPick]"
@@ -1279,10 +1323,17 @@ class MainActivity : Activity() {
         val audio = g.reps.filter { it.kind == "a" && Manifests.audioOk(it.codec) }.maxByOrNull { it.bw }
         val opts = g.reps.filter { (it.kind == "v" && (Manifests.videoOk(it.codec) || Manifests.isVp9(it.codec))) || it.kind == "p" }
             .sortedWith(compareBy({ it.kind != "v" }, { Manifests.isVp9(it.codec) }, { -it.bw }))
-        val skipped = g.reps.count { it.kind == "v" && !Manifests.videoOk(it.codec) && !Manifests.isVp9(it.codec) }
+        val skipped = g.reps.filter { it.kind == "v" && !Manifests.videoOk(it.codec) && !Manifests.isVp9(it.codec) }
         if (opts.isEmpty() || (opts.all { it.kind == "v" } && audio == null)) {
-            val why = if (opts.isEmpty()) "الفيديو متاح بصيغة مش بيدعمها الموبايل ($skipped جودة، مثلاً VP9)"
+            // Name the codec that was actually skipped. The old text printed a hardcoded «مثلاً VP9»,
+            // and on this reel the skipped streams were AV1, not VP9 - his phone decodes VP9 fine, and
+            // the dialog sent him looking for the wrong problem.
+            val fam = skipped.map { it.codec.substringBefore('.').ifEmpty { "?" } }.distinct().take(3).joinToString("/")
+            val why = if (opts.isEmpty()) "الفيديو متاح بصيغة مش بيدعمها التطبيق ($fam، ${skipped.size} جودة)"
             else "مفيش صوت بصيغة AAC في القايمة"
+            lastDlWhy = "codec=" + (fam.ifEmpty { "?" }) + " skipped=" + skipped.size +
+                " audio=" + (if (audio == null) "none" else "aac") + " groups=" + Manifests.groupsFor(
+                    Manifests.pathOf(g.reps.firstOrNull()?.url ?: "")).size
             AlertDialog.Builder(this)
                 .setTitle("مش هينفع التنزيل")
                 .setMessage("$why. مش هنزّل حاجة ناقصة. اضغط «تقرير» وابعته.")

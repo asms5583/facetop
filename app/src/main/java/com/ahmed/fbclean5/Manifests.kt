@@ -63,4 +63,23 @@ object Manifests {
     @Synchronized
     fun findFor(path: String): Group? =
         groups.lastOrNull { g -> g.reps.any { pathOf(it.url) == path } }
+
+    /**
+     * Every representation Facebook published for one video, from every group that carries it.
+     *
+     * A reel can arrive as more than one manifest - an AV1 group and an H.264 group for the same
+     * video - and the picker used to look at the newest group only. That is how a video the phone can
+     * play was refused because the group it happened to read was AV1. The newest group supplies the
+     * duration; the representations are merged by URL.
+     */
+    @Synchronized
+    fun mergeGroups(gs: List<Group>): Group? {
+        if (gs.isEmpty()) return null
+        if (gs.size == 1) return gs[0]
+        val last = gs.last()
+        val seen = LinkedHashSet<String>()
+        val reps = ArrayList<Rep>()
+        for (g in gs.asReversed()) for (r in g.reps) if (seen.add(r.url)) reps.add(r)
+        return Group(reps, last.seq, last.id, last.dur)
+    }
 }

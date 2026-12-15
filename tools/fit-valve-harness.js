@@ -137,6 +137,24 @@ function world(p) {
   check('and keeps its fit', w.v.__fbcFit !== null && !p.undone());
 }
 
+// 5. His reel page: the fit was applied with the rail measured as 0, so the player grew to 420 on a
+// 360 screen. With the sibling width known, the valve must refit at once instead of undoing the fit
+// and poisoning the video for the rest of the page.
+{
+  const p = player({ boxLeft: 72, pkW: 144, railW: 72 });
+  p.zoom = 2.42;
+  const w = world(p);
+  w.v.__fbcFit.k = 2.42;
+  w.v.__fbcFit.sibW = 72;
+  w.v.__fbcFit.at = Date.now();
+  w.fns.fitReels();
+  check('an overflowing player is refitted, not undone', !p.undone() && w.v.__fbcFit !== null,
+    'undone=' + p.undone() + ' why=' + w.v.__fbcWhy);
+  check('and the refit fits the screen', p.pkW * p.zoom + p.railW <= 360,
+    'width=' + Math.round(p.pkW * p.zoom + p.railW) + ' k=' + p.zoom);
+  check('the refit is not marked as a refusal', w.v.__fbcBad !== 1, 'bad=' + w.v.__fbcBad);
+}
+
 const bad = results.filter((r) => !r).length;
 console.log('\n' + (results.length - bad) + '/' + results.length + ' passed');
 process.exit(bad ? 1 : 0);

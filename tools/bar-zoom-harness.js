@@ -139,22 +139,14 @@ function run(env) {
     Math.abs(parseFloat(bar.__props.top) - 300 / 0.77) <= 1, 'top=' + bar.__props.top);
 }
 
-// A picture too short and too narrow for either shape: the strip keeps its bottom on the picture's
-// bottom edge and its top goes above the picture. It must never hang below it, which is where the
-// avatar, the Follow row and the caption are.
+// A picture too short and too narrow for either shape gets no strip at all. Floating it over the
+// black space above the video is what his 1.8.8 screenshot showed (barTop=141 on a picture at 260).
 {
   const env = makeEnv({ zh: 1, iw: 360, ih: 735, top: 300, w: 360, h: 100, vw: 640, vh: 360 });
   const bar = run(env);
-  const rect = bar.getBoundingClientRect();
-  // Picture: 177.8 x 100 at (91, 300), bottom 400. Too narrow for the sideways strip, so it stays
-  // upright, 10 px in from the left, its bottom 10 px above the picture's bottom edge: 400-190-10.
-  check('short picture: the strip sits on the picture, not under it',
-    Math.abs(rect.top - 200) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 200');
-  check('short picture: it never hangs below the picture',
-    rect.top + 190 <= 400 + 1, 'bottom=' + (rect.top + 190).toFixed(1));
-  check('short picture: it stays inside the picture horizontally',
-    rect.left >= 91 - 1 && rect.left + 66 <= 269 + 1, 'left=' + rect.left.toFixed(1));
-  check('short picture: the strip says it is outside', bar.__fbcIn === 0, 'in=' + bar.__fbcIn);
+  check('a picture too small to hold the strip gets none', bar.__props.display === 'none',
+    'display=' + bar.__props.display);
+  check('and nothing is placed', bar.__fbcT === undefined, 'top=' + bar.__props.top);
 }
 
 // A landscape player that can hold the strip only sideways: it turns, and still sits on the bottom
@@ -176,21 +168,13 @@ function run(env) {
   check('landscape player: it is marked as inside', bar.__fbcIn === 1, 'in=' + bar.__fbcIn);
 }
 
-// His 8 December screenshot, in numbers: a 144x144 square picture at x=72, page 360 wide, with the
-// avatar, the Follow row and the caption below it. The strip used to go in the 72 px gutter beside
-// the picture; «جوه الفيديو» moves it inside the picture, on its bottom edge.
+// His 8 December screenshot, in numbers: a 144x144 square picture at x=72, page 360 wide. The strip
+// used to go in the 72 px gutter beside the picture; «جوه الفيديو» moved it inside the picture, and a
+// picture this small cannot hold it, so there is none.
 {
   const env = makeEnv({ zh: 1, iw: 360, ih: 735, top: 267, w: 144, h: 144, vw: 360, vh: 360, left: 72 });
   const bar = run(env);
-  const rect = bar.getBoundingClientRect();
-  check('his page: the strip is inside the picture, not in the gutter',
-    rect.left >= 72 && rect.left + 66 <= 216 + 1, 'left=' + rect.left.toFixed(1) + ' right=' + (rect.left + 66).toFixed(1));
-  // A 144 px picture cannot hold a 190 px strip: its bottom sits 10 px above the picture's bottom
-  // edge, 411 - 190 - 10 = 211, and its top goes above the picture.
-  check('his page: it stops at the picture\'s bottom edge', Math.abs(rect.top - 211) <= 1,
-    'top=' + rect.top.toFixed(1) + ' intended 211');
-  check('his page: it does not reach the caption row below the picture',
-    rect.top + 190 <= 411 + 1, 'bottom=' + (rect.top + 190).toFixed(1));
+  check('his page: a 144 px picture gets no strip', bar.__props.display === 'none', 'display=' + bar.__props.display);
 }
 
 // Horizontal: the row sits at the right edge of the picture, not across its middle.
@@ -255,12 +239,17 @@ function run(env) {
 // The measured 144x80 video is only 4.35% of Ahmed's 360x735 viewport.
 {
   const base = { zh: 1, iw: 360, ih: 735, left: 72, top: 271, w: 144, h: 80, vw: 640, vh: 355 };
+  // Which video the strip belongs to is a routing question, separate from whether the picture is big
+  // enough to hold the strip: a small reel is eligible and still gets no strip.
+  const gate = opts => run(makeEnv({ ...base, ...opts })).report;
+  check('a small opened reel is eligible', gate({ path: '/reel/1234/' }).indexOf('barGate=eligible') > 0,
+    gate({ path: '/reel/1234/' }));
+  check('same video in a feed is vetoed even on a specific reel', gate({ path: '/reel/1234/', feed: 'feed' }).indexOf('barGate=feed') > 0);
+  check('same video in a home carousel is not a reel', gate({ path: '/' }).indexOf('eligible') < 0,
+    gate({ path: '/' }));
+  check('same video on a reels listing does not get the exception', gate({ path: '/reels/' }).indexOf('barGate=area') > 0);
+  check('same video on a bare reel path does not get the exception', gate({ path: '/reel/' }).indexOf('barGate=area') > 0);
   const hasBar = opts => run(makeEnv({ ...base, ...opts })).__props.display === 'flex';
-  check('measured small video in a specific reel gets the bar', hasBar({ path: '/reel/1234/' }));
-  check('same video in a feed is vetoed even on a specific reel', !hasBar({ path: '/reel/1234/', feed: 'feed' }));
-  check('same video in a home carousel is not a reel', !hasBar({ path: '/' }));
-  check('same video on a reels listing does not get the exception', !hasBar({ path: '/reels/' }));
-  check('same video on a bare reel path does not get the exception', !hasBar({ path: '/reel/' }));
   check('off-screen reel card sliver is too small', !hasBar({ path: '/reel/1234/', left: -130 }));
 }
 

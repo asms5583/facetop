@@ -12,7 +12,19 @@
     (document.head || document.documentElement).appendChild(st);
   }
 
-  var ADS = /(Sponsored|مُموَّل|ممول|إعلان ممول)/;
+  var ADS = /(Sponsored|مُموَّل|مموّل|ممول|إعلان ممول|ممولة)/;
+  // Arabic writes the same word several ways: «مُموَّل» with a damma and a shadda, «مموّل» with the
+  // shadda alone, «ممول» with neither. A plain match on one of them misses the others, and the shadda
+  // sits between the two و-bearing letters, so no substring of the plain form matches the marked one.
+  // Every Arabic label is therefore also tested with its marks removed, and «ممول» matched against
+  // that. Latin text is unaffected.
+  function deMark(t) {
+    return t.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '');
+  }
+  function isAd(t) {
+    if (ADS.test(t)) return true;
+    return /(^|[^\p{L}])(ممول|ممولة)($|[^\p{L}])/u.test(deMark(t));
+  }
   var SUGG = /(Suggested for you|Pages you may like|You might like|Groups you may like|Suggested for You|Because you follow|People you may know|Suggested groups|Suggested pages|Suggested reels|مقترح لك|مقترحات لك|أشخاص قد تعرفهم|مجموعات مقترحة|صفحات مقترحة)/;
   var STR = /^\s*(Follow|Join|Join group|Add friend|Add Friend|متابعة|انضمام|الانضمام إلى المجموعة|إضافة صديق|إضافة كصديق)\s*$/;
   function hasStranger(el) {
@@ -37,11 +49,17 @@
     if (el.querySelectorAll(SEL).length > 1) return false;
     return true;
   }
-  var hiddenN = 0;
-  function hide(el) { if (safe(el)) { el.style.setProperty('display', 'none', 'important'); hiddenN++; el.__fbc = 99; } }
+  var hiddenN = 0, adHideN = 0, scanN = 0;
+  function hide(el, ad) {
+    if (safe(el)) {
+      el.style.setProperty('display', 'none', 'important');
+      hiddenN++; if (ad) adHideN++;
+      el.__fbc = 99;
+    }
+  }
 
   function shouldHide(el, t) {
-    if (C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || ADS.test(t.slice(0, 600)))) return true;
+    if (C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || isAd(t.slice(0, 600)))) return true;
     if (C.stranger && hasStranger(el)) return true;
     if (C.sugg && SUGG.test(t.slice(0, 600))) return true;
     if (C.reels && (REELS.test(t.slice(0, 80)) || el.querySelector('a[href*="/reel/"]'))) return true;
@@ -69,6 +87,7 @@
     }
   } catch (x) { io = null; }
   function scan() {
+    scanN++;
     var els = document.querySelectorAll(SEL);
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
@@ -86,7 +105,7 @@
       if (t.length < 20) continue; // not rendered yet, check again later
       el.__fbc = seen + 1;
       el.__fbcAt = nowMs;
-      if (shouldHide(el, t)) hide(el);
+      if (shouldHide(el, t)) hide(el, C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || isAd(t.slice(0, 600))));
       if (io && (el.__fbc >= 4)) { try { io.unobserve(el); } catch (x) {} }
     }
     if (C.stories) {
@@ -194,20 +213,30 @@
             // The grown player overflows the screen. The width that does not scale (the side buttons)
             // plus the scaled player is linear in the zoom, so solve for the zoom that just fits
             // instead of giving up and leaving the reel at Facebook's tiny default width.
-            var fixedW = Math.max(0, re - lb.right);
+            // The width that does not scale is what the siblings actually measure, not a subtraction
+            // from the box edge: with the box's own width set to max-content that subtraction reads
+            // 0 and the refit can never converge.
+            var fixedW = f.sibW || 0;
+            if (!fixedW) fixedW = Math.max(0, re - lb.right);
             var pw0 = lb.width / (f.k || 1);
             var k2 = Math.round((innerWidth - 6 - fixedW) / Math.max(pw0, 1) * 100) / 100;
             // One refit per element, and only after the last apply has had two ticks to settle:
             // three applies in a row changed the picture three times, and the strip and the caption
             // followed each one, so the layout converged in visible steps instead of landing once.
-            if ((f.tries || 0) < 1 && (Date.now() - (f.at || 0)) > 1600 && k2 >= 1.2 && k2 < (f.k || 9) - 0.02) {
-              f.tries = (f.tries || 0) + 1; f.k = k2; f.shifted = false; f.at = Date.now();
+            // The first refit is allowed at once. The 1.6 s wait was there to stop the layout stepping
+            // in front of him, and its cost was that a box which overflowed was undone before it could
+            // be corrected - the picture went back to 144x81 and stayed there.
+            if ((f.tries || 0) < 2 && k2 >= 1.15 && k2 < (f.k || 9) - 0.02) {
+              f.tries = (f.tries || 0) + 1; f.k = k2; f.shifted = false; f.at = Date.now(); f.sibW = fixedW;
               f.pk.style.zoom = String(k2);
               f.box.style.transform = f.tf;
               v.__fbcWhy = 'refit k=' + k2 + ' tw=' + Math.round(tw);
             } else {
               undoFit(v); v.__fbcBad = 1; fitRefused();
-              v.__fbcWhy = (f.shifted ? 'still-outside re=' + Math.round(re) : 'too-wide tw=' + Math.round(tw));
+              // An undone landscape fit must not keep the one-shot lock, or the page can never try again.
+              if (landscape) landscapeDone = null;
+              v.__fbcWhy = (f.shifted ? 'still-outside re=' + Math.round(re) : 'too-wide tw=' + Math.round(tw)) +
+                ' k=' + (f.k || '-') + ' sib=' + Math.round(fixedW);
             }
           }
         }
@@ -251,6 +280,15 @@
       }
       if (!pk) { v.__fbcBad = 1; v.__fbcWhy = 'nopk'; continue; }
       var pr = pk.getBoundingClientRect(), pw = pr.width;
+      // A sibling that has not been laid out yet measures 0, and the zoom is then computed as if the
+      // rail were not there. That is exactly his reel page: k came out 2.42 instead of 1.93, the
+      // player grew to 421 px on a 360 px screen, the valve could not converge and the fit was thrown
+      // away - the picture stayed at 144x81. A zero total with two or more children is a measurement
+      // that is not ready, so wait for the next tick. After twenty tries it really is zero.
+      if (box.children.length >= 2 && others <= 0) {
+        v.__fbcSib0 = (v.__fbcSib0 || 0) + 1;
+        if (v.__fbcSib0 < 20) { v.__fbcWhy = 'sib0'; continue; }
+      }
       var k = Math.min((innerWidth * 0.97 - others) / pw, (innerHeight * 0.9) / Math.max(pr.height, 1), 2.6);
       if (k < 1.15) { v.__fbcBad = 1; v.__fbcWhy = 'smallk'; continue; }
       // The box and the ancestors that are about as wide as the box (fixed-width wrappers) must be
@@ -263,11 +301,11 @@
         ups.push({ el: up, w: up.style.width });
         up = up.parentElement; guard++;
       }
-      v.__fbcFit = { pk: pk, box: box, fs: pk.style.flexShrink, ups: ups, tf: box.style.transform, shifted: false, k: Math.round(k * 100) / 100, tries: 0, at: Date.now() };
+      v.__fbcFit = { pk: pk, box: box, fs: pk.style.flexShrink, ups: ups, tf: box.style.transform, shifted: false, k: Math.round(k * 100) / 100, tries: 0, at: Date.now(), sibW: others };
       pk.style.zoom = String(Math.round(k * 100) / 100);
       pk.style.flexShrink = '0';
       for (var u = 0; u < ups.length; u++) ups[u].el.style.setProperty('width', 'max-content');
-      v.__fbcWhy = 'applied' + (landscape ? ' landscape' : '');
+      v.__fbcWhy = 'applied' + (landscape ? ' landscape' : '') + ' k=' + Math.round(k * 100) / 100 + ' sib=' + Math.round(others);
       v.__fbcWrap = box;
       if (landscape) landscapeDone = here;
       fitApplied();
@@ -589,25 +627,31 @@
   function showBar(b) {
     if (b.__fbcOn) return;
     b.__fbcOn = 1;
+    b.__fbcHid = 0;
     b.style.setProperty('transition', 'opacity 180ms ease', 'important');
     b.style.setProperty('display', 'flex', 'important');
     b.style.setProperty('opacity', '1', 'important');
   }
   function hideBar(b) {
-    if (!b || !b.__fbcOn) return;
+    if (!b) return;
+    // Even a strip that was never shown must be told to stay hidden: a picture too small to hold it
+    // is a decision, not the absence of one.
+    if (!b.__fbcOn && b.__fbcHid) return;
+    b.__fbcHid = 1;
     b.__fbcOn = 0;
     b.style.setProperty('transition', 'opacity 180ms ease', 'important');
     b.style.setProperty('opacity', '0', 'important');
     b.style.setProperty('display', 'none', 'important');
   }
 
+  var barState = '-';
   function barTick() {
     try {
       // In true fullscreen only the fullscreen element's subtree is rendered, so the row has to live
       // inside it. 1.0-1.2 skipped fullscreen entirely; 1.3 shows the row there, above the seek bar.
       var fsEl = document.fullscreenElement;
       var v = barTarget();
-      if (!v) { hideBar(bar); return; }
+      if (!v) { hideBar(bar); barState = 'hidden-none'; return; }
       var b = ensureBar();
       // Facebook replaces page subtrees on a route change; put our row back if it was taken out.
       var host = fsEl || document.body || document.documentElement;
@@ -681,10 +725,12 @@
         (pr.height < ROW_H + INSET * 2 || pr.width < ROW_W + INSET * 2);
       var BW = horiz ? ROW_H : ROW_W, BH = horiz ? ROW_W : ROW_H;
       // Bottom edge, left side, inside the picture.
+      // Only inside a picture that can hold it. A picture too small for either shape gets no strip at
+      // all: floating it over black space above the video (his 1.8.8 screenshot, barTop=141 on a
+      // picture at 260) looks broken, and shrinking the buttons would make them unusable. His rule was
+      // «جوه الفيديو» - inside the video - so where there is no room inside, there is no strip.
+      if (pr.height < BH + INSET * 2 || pr.width < BW + INSET * 2) { hideBar(b); barState = 'hidden-small'; return; }
       var inside = true, cx = Math.round(pr.left + INSET), bt = Math.round(pr.bottom - BH - INSET);
-      // A picture too small to hold even the sideways strip keeps the strip's bottom on the picture's
-      // bottom edge and lets its top go above it, rather than spill into the caption below.
-      if (pr.height < BH + INSET * 2 || pr.width < BW + INSET * 2) inside = false;
       if (bt > innerHeight - BH - 8) bt = innerHeight - BH - 8;
       if (bt < 8) bt = 8;
       if (cx > innerWidth - BW - 4) cx = innerWidth - BW - 4;
@@ -727,6 +773,7 @@
       b.__fbcTop = bt;
       b.__fbcIn = inside ? 1 : 0;
       b.__fbcFs = fsEl ? 1 : 0;
+      barState = 'inside';
     } catch (x) {}
   }
 
@@ -808,23 +855,100 @@
   // cannot change. Facebook lays the row out as a flex line across the post, so centring means its
   // three cells share the line evenly instead of hugging its ends. A row that is not already a flex
   // line is left alone - forcing one would rebuild Facebook's own layout to no purpose.
-  var ROW_LIKE = ['Like', 'أعجبني', 'إعجاب'];
+  var ROW_LIKE = ['Like', 'Unlike', 'Remove Like', 'أعجبني', 'إعجاب', 'إلغاء الإعجاب'];
   var ROW_CMT = ['Comment', 'تعليق'];
-  var ROW_SHR = ['Share', 'مشاركة'];
-  var rowFound = 0, rowSet = 0, rowWhy = '-', rowExtra = 0;
+  var ROW_SHR = ['Share', 'مشاركة', 'شارك'];
+  var rowFound = 0, rowSet = 0, rowWhy = '-', rowExtra = 0, rowSeen = '', rowRule = '-', rowCounts = '-';
+  // Which element is the row's like / comment / share button? Facebook names it by language, by
+  // reaction state and by how the row is drawn: "Like", "Unlike", "Remove Like", «أعجبني», "Comment",
+  // «تعليق», "Share", «مشاركة» - and with the text zoom at 188 the row can be drawn with the label as
+  // the button's own text and no aria-label at all, so the text is read too.
+  // Two limits in the old version are why his 1.8.8 report reads row[f=0 s=0 w=missing]: it looked at
+  // the first 80 candidates in the post and then gave up, and a post with a photo carousel carries
+  // that many aria-labelled images before the action row is reached; and it accepted only an exact
+  // aria-label, so a row drawn from text was invisible to it. Now: up to 600 candidates, and a label
+  // matched as a whole word in the aria-label or in the button's own text.
+  var reCache = {};
+  function wordRe(lb) {
+    if (reCache[lb]) return reCache[lb];
+    var esc = lb.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    var re = new RegExp('(^|[^\\p{L}])' + esc + '($|[^\\p{L}])', 'u');
+    reCache[lb] = re;
+    return re;
+  }
   function actBtn(root, labels) {
-    var bs = root.querySelectorAll('[role="button"],[aria-label]');
-    for (var i = 0; i < bs.length && i < 80; i++) {
-      var l = bs[i].getAttribute('aria-label') || '';
-      if (!l || l.length > 20) continue;
-      for (var j = 0; j < labels.length; j++) if (l === labels[j]) return bs[i];
+    var bs = root.querySelectorAll('[role="button"],[aria-label]'), tried = 0;
+    for (var i = 0; i < bs.length && tried < 600; i++) {
+      var b = bs[i], l = '';
+      try { l = b.getAttribute('aria-label') || ''; } catch (x) {}
+      if (!l) { try { l = (b.textContent || '').trim(); } catch (x) {} }
+      var hay = l.toLowerCase();
+      if (!hay || hay.length > 40) continue;
+      tried++;
+      if (rowSeen.length < 58) rowSeen += hay.slice(0, 13) + ',';
+      for (var j = 0; j < labels.length; j++) {
+        try { if (wordRe(labels[j].toLowerCase()).test(hay)) return b; } catch (x) {}
+      }
     }
     return null;
   }
+  // His 1.8.8 screenshots: the row has no words. Each of the three is an outline icon followed by a
+  // count - a thumbs-up and «1.4K», a speech bubble and «1K», a share arrow and «178» - with the
+  // reaction chips at the far right. A matcher that needs the words «أعجبني» or "Like" can never find
+  // that row, which is why his report read w=missing.
+  // So when the labels are not there, the row is found by its shape: three consecutive siblings, each
+  // holding an icon and nothing but a count, in the order Facebook lays them out (like, comment, share).
+  // The count is the anchor: a cell whose whole text is a number is a very specific thing to match,
+  // and it is what separates these three from every other icon on the post. The reaction chips carry
+  // no count, so they cannot be taken for one of the three.
+  var COUNT_RE = /^[\d\u0660-\u0669\u06F0-\u06F9]{1,4}([.,][\d\u0660-\u0669\u06F0-\u06F9]+)?\s*[KkMm]?$/;
+  function isCountCell(el) {
+    if (!el) return false;
+    var icon = false;
+    try { icon = !!el.querySelector('svg,img,[role="img"]'); } catch (x) {}
+    if (!icon) return false;
+    var t = '';
+    try { t = (el.textContent || '').trim(); } catch (x) {}
+    return COUNT_RE.test(t);
+  }
+  function shapeRow(article) {
+    var cells = null;
+    try { cells = article.querySelectorAll('div,span,a'); } catch (x) { return null; }
+    for (var i = 0; i < cells.length && i < 400; i++) {
+      var p = cells[i].parentElement;
+      if (!p) continue;
+      var kids = p.children;
+      if (!kids || kids.length < 3) continue;
+      for (var k = 0; k + 2 < kids.length; k++) {
+        if (isCountCell(kids[k]) && isCountCell(kids[k + 1]) && isCountCell(kids[k + 2])) {
+          return { like: kids[k], cmt: kids[k + 1], shr: kids[k + 2] };
+        }
+      }
+    }
+    return null;
+  }
+  function cellText(el) {
+    var t = '';
+    try { t = (el.textContent || '').trim(); } catch (x) {}
+    return t.length > 6 ? t.slice(0, 6) : t;
+  }
   function centerOne(article) {
     if (!article || article.__fbcRow) return;
+    rowSeen = '';
+    var rule = 'label';
     var like = actBtn(article, ROW_LIKE), cmt = actBtn(article, ROW_CMT), shr = actBtn(article, ROW_SHR);
-    if (!like || !cmt || !shr) { rowWhy = 'missing'; return; }
+    if (!like || !cmt || !shr) {
+      var sh = null;
+      try { sh = shapeRow(article); } catch (x) {}
+      if (sh) { like = sh.like; cmt = sh.cmt; shr = sh.shr; rule = 'shape'; }
+    }
+    if (!like || !cmt || !shr) {
+      // Say which one is missing, not just that one is: "missing" alone cost a round trip.
+      rowWhy = 'missing' + (like ? '' : ':like') + (cmt ? '' : ':cmt') + (shr ? '' : ':shr');
+      return;
+    }
+    rowRule = rule;
+    rowCounts = cellText(like) + '/' + cellText(cmt) + '/' + cellText(shr);
     // The row is the smallest ancestor of the three that holds all of them and is not the post.
     var row = like, n = 0;
     while (row && row !== article && n < 8 && !(row.contains(cmt) && row.contains(shr))) { row = row.parentElement; n++; }
@@ -879,6 +1003,28 @@
     }
   }
 
+  // What is actually docked at the bottom of the screen, so the app's menu button can sit above it
+  // instead of at a fixed height. On the feed that is Facebook's comment composer; on a reel or a
+  // video page there is nothing, and a fixed 120 dp left the button floating in empty black space.
+  var chromeLast = -1;
+  function chromeTick() {
+    var h = 0;
+    try {
+      var el = document.elementFromPoint(Math.round(innerWidth / 2), innerHeight - 2), n = 0;
+      while (el && el !== document.body && n < 6) {
+        var r = el.getBoundingClientRect();
+        if (r.height > 20 && r.height < 220 && r.bottom >= innerHeight - 6) {
+          if (el.querySelector('input,textarea,[contenteditable="true"],[role="textbox"]')) { h = Math.round(r.height); break; }
+        }
+        el = el.parentElement; n++;
+      }
+    } catch (x) {}
+    if (h !== chromeLast) {
+      chromeLast = h;
+      try { if (window.FBC && FBC.chrome) FBC.chrome(h); } catch (x) {}
+    }
+  }
+
   // One shared 800 ms tick for reels/bar/caption/page-zoom instead of four separate timers,
   // so the page has less main-thread work while the feed scrolls.
   var tickN = 0;
@@ -890,6 +1036,7 @@
     if ((onReelPath() || onVideoPage()) && (tickN % 2) === 0) { try { fitReels(); } catch (x) {} }
     if (C.fit) { try { capTick(); } catch (x) {} }
     if ((tickN % 4) === 0) { try { centerRows(); } catch (x) {} }
+    if ((tickN % 8) === 0) { try { chromeTick(); } catch (x) {} }
   }, 800);
 
   // ---------- what the page itself does, counted for the report ----------
@@ -1017,6 +1164,9 @@
       ' noreload=' + (C.noreload !== false ? 1 : 0) + '/vis=' + visBlocked +
       ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' videos=' + all +
       ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' x=' + rowExtra + ' w=' + rowWhy + ']' +
+      ' r=' + rowRule + ' n=' + rowCounts + ' bar[' + barState + ']' +
+      ' ads[m=' + adHideN + ' s=' + scanN + ']' +
+      (rowSeen ? ' lbl=[' + rowSeen.replace(/,$/, '') + ']' : '') +
       ' harvest=' + (window.__fbcHStats ? (window.__fbcHStats.n + '/' + Math.round(window.__fbcHStats.bytes / 1024) + 'KB/' + Math.round(window.__fbcHStats.ms) + 'ms') : 'off');
     if (!best) return out + ' taps=[' + taps.join(' ; ') + '] visible=none';
     var chain = [], el = best, n = 0, zbox = '';
@@ -1302,8 +1452,10 @@
         return;
       }
       if (Date.now() - tStart > 15000) {
-        // Do not fight the page: go to the top and let the report line say the post never appeared.
-        try { window.scrollTo(0, 0); } catch (e) {}
+        // Do not fight the page. On a resume the page must not be thrown to the top first: the
+        // fallback below scrolls to the saved offset, and jumping to 0 in between is a visible lurch
+        // he did not ask for. Only a fresh load goes to the top.
+        if (mode !== 'resume') { try { window.scrollTo(0, 0); } catch (e) {} }
         stop('miss');
         return;
       }

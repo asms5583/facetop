@@ -120,5 +120,28 @@ const body = 'Some Name  posted something that is long enough to count as render
   for (let i = 0; i < 6; i++) { w.api.scan(); w.now += 1600; }
   check('without IntersectionObserver the behaviour is the 1.4 one', w.reads === 4, 'reads=' + w.reads);
 }
+// The Arabic sponsored label, written every way Arabic writes it. «مُموَّل» carries a damma and a
+// shadda, «مموّل» the shadda alone, «ممول» neither - a plain match on one form misses the others,
+// because the shadda sits between the two letters the plain form has adjacent. His feed is Arabic.
+{
+  const forms = ['\u0645\u064f\u0645\u0648\u0651\u064e\u0644', '\u0645\u0645\u0648\u0651\u0644', '\u0645\u0645\u0648\u0644'];
+  for (const f of forms) {
+    const w = makeWorld(cfg);
+    const a = w.add(body + ' ' + f);
+    w.api.scan();
+    check('the Arabic sponsored label is caught: ' + f, a.styles.display === 'none', JSON.stringify(a.styles));
+  }
+  const w = makeWorld(cfg);
+  const a = w.add(body + ' \u0625\u0639\u0644\u0627\u0646 \u0645\u0645\u0648\u0644');
+  w.api.scan();
+  check('«إعلان ممول» is caught', a.styles.display === 'none');
+}
+// A word that merely contains those letters is not an ad: the match is a whole word.
+{
+  const w = makeWorld(cfg);
+  const a = w.add(body + ' \u0627\u0644\u062a\u0645\u0648\u064a\u0644 \u0648\u0627\u0644\u0627\u0633\u062a\u062b\u0645\u0627\u0631');
+  w.api.scan();
+  check('«التمويل» is not read as sponsored', !a.styles.display, JSON.stringify(a.styles));
+}
 console.log(fails ? 'FAILED ' + fails : 'ALL PASSED');
 process.exit(fails ? 1 : 0);
