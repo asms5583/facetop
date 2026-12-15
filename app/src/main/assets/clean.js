@@ -726,6 +726,15 @@
 
   // Caption: lift the text layers that sit on the video and show them under the button row.
   var capN = 0;
+  // How far the caption moves down, in the px a style takes. The video's height and the caption's top
+  // are rects (screen px); the overlay video on the feed keeps his page zoom (pageZoom() clears it only on
+  // reel and video paths), so the number is divided by the zoom at the moment of writing, the same rule
+  // as barTick and reelHeight (LESSONS.md 8). At zoom 1 this is exactly the old value.
+  function capLift(vh, top, ih, zh) {
+    var lift = Math.round(vh + 80), room = Math.max(0, ih - 150 - Math.round(top));
+    if (lift > room) lift = room;
+    return Math.round(lift / (zh || 1));
+  }
   function capTick() {
     try {
       // A video page is not a reel, but its caption sits over the picture exactly the same way, so it
@@ -750,11 +759,11 @@
         if (top.contains(v) || top.__fbcCap) continue;
         if (seen.indexOf(top) < 0) seen.push(top);
       }
+      var zhc = parseFloat(document.documentElement.style.zoom) || 1;
       for (var i = 0; i < seen.length; i++) {
         var t = seen[i];
         // A taller player pushes the lifted caption down: keep it on screen above the button row.
-        var lift = Math.round(vr.height + 80), room = Math.max(0, innerHeight - 150 - Math.round(t.getBoundingClientRect().top));
-        if (lift > room) lift = room;
+        var lift = capLift(vr.height, t.getBoundingClientRect().top, innerHeight, zhc);
         t.__fbcCap = 1; t.style.setProperty('transform', 'translateY(' + lift + 'px)', 'important');
         t.style.setProperty('position', 'relative', 'important');
         t.style.setProperty('z-index', '5', 'important');

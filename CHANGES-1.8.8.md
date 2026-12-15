@@ -63,6 +63,12 @@ line - sets `justify-content:center` and gives its cells equal share (`flex:1 1 
   start the width fit, so such a page lost his zoom and had its videos resized. Now the path must end
   there (`/watch`, `/watch/`, `/videos/…`, `/video.php`, `/reel/…` all still match).
   `tools/video-path-caption-harness.js` covers it, and fails on the 1.8.8 file.
+- **The caption lift is written in page px.** `capTick()` measured the video and the caption in screen px
+  (rects) and wrote the result straight into `translateY(...)`. The overlay video that opens over the feed
+  keeps his page zoom (`pageZoom()` clears it only on reel and video paths), so at pz 77 a lift of 285
+  rendered as 219 and the caption stayed on the picture. It is now divided by the zoom at the moment of
+  writing, like `barTick` and `reelHeight` (LESSONS.md 8); at zoom 1 the value is exactly what it was.
+  `capLift()` is cut out of the file by the same harness (24/24).
 
 ## Tested
 
