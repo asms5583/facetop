@@ -50,6 +50,9 @@ object Manifests {
 
     fun isVp9(c: String): Boolean = c.lowercase().let { it.startsWith("vp09") || it.startsWith("vp9") }
 
+    /** AV1. The platform muxer cannot write it; media3's Mp4Muxer can, and the phone plays it in software. */
+    fun isAv1(c: String): Boolean = c.lowercase().let { it.startsWith("av01") || it.startsWith("av1") }
+
     fun audioOk(c: String): Boolean {
         val f = c.lowercase()
         return f.isEmpty() || f.startsWith("mp4a")

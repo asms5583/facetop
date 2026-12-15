@@ -25,6 +25,13 @@ class DownloadService : Service() {
         // partial file from two threads and corrupt it.
         private val running = java.util.concurrent.atomic.AtomicBoolean(false)
 
+        /**
+         * Which muxer wrote the last file, and what the check on it found. The report carries both, so
+         * a download that silently produced a bad file shows up as a line and not as a surprise.
+         */
+        @Volatile var lastMux = "none"
+        @Volatile var lastVerify = "none"
+
         /** True while a download is in flight, so the screen can refuse a second tap itself. */
         fun isBusy(): Boolean = running.get()
         // The engine's counters, for the report line: this is how a resume shows up on his phone
@@ -279,21 +286,48 @@ class DownloadService : Service() {
         } finally {
             vEx.release(); aEx.release()
         }
-        // Refuse a file this phone itself cannot read back.
+        // Read the file back before anyone is told it worked. A muxer that writes a corrupt MP4 is the
+        // one failure that must never look like success: it is deleted here, and the download reports
+        // the reason instead.
         val chk = MediaExtractor()
         try {
             chk.setDataSource(out.path)
-            var v = false; var a = false
+            var v = false; var a = false; var vd = 0L; var ad = 0L; var vm = ""; var am = ""
             for (i in 0 until chk.trackCount) {
-                val m = chk.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME) ?: ""
-                if (m.startsWith("video/")) v = true
-                if (m.startsWith("audio/")) a = true
+                val f = chk.getTrackFormat(i)
+                val m = f.getString(android.media.MediaFormat.KEY_MIME) ?: ""
+                val d = if (f.containsKey(android.media.MediaFormat.KEY_DURATION))
+                    f.getLong(android.media.MediaFormat.KEY_DURATION) / 1000 else 0L
+                if (m.startsWith("video/")) { v = true; vd = d; vm = m.substringAfter('/') }
+                if (m.startsWith("audio/")) { a = true; ad = d; am = m.substringAfter('/') }
             }
-            if (!v || !a) throw Exception("الملف الناتج مش بيتقرا")
+            val size = out.length()
+            val ok = v && a && size > 1024 && vd > 0 && ad > 0
+            lastVerify = "tracks=${chk.trackCount} v=${vm}:${vd}ms a=${am}:${ad}ms bytes=$size " +
+                (if (ok) "ok" else "FAILED")
+            if (!ok) {
+                try { out.delete() } catch (_: Exception) {}
+                throw Exception("الملف الناتج مش سليم ($lastVerify)")
+            }
         } finally { chk.release() }
     }
 
     private fun mux(video: File, audio: File, out: File) {
+        try {
+            muxPlatform(video, audio, out)
+            lastMux = "platform"
+        } catch (e: Exception) {
+            // The platform muxer has no sample entry for some codecs - AV1 is the one that matters,
+            // because a reel can be offered only as AV1 and was refused outright for it. media3's
+            // Mp4Muxer writes it, and takes the same MediaCodec.BufferInfo the copy loop builds.
+            // Anything the platform muxer already handles never reaches this line.
+            try { out.delete() } catch (_: Exception) {}
+            muxMedia3(video, audio, out)
+            lastMux = "media3"
+        }
+    }
+
+    private fun muxPlatform(video: File, audio: File, out: File) {
         val vEx = MediaExtractor().apply { setDataSource(video.path) }
         val aEx = try {
             MediaExtractor().apply { setDataSource(audio.path) }
@@ -321,11 +355,73 @@ class DownloadService : Service() {
             m.stop()
             started = false
         } finally {
-            // A failed merge used to leave both extractors and the muxer open.
             try { if (started) m?.stop() } catch (_: Exception) {}
             try { m?.release() } catch (_: Exception) {}
             vEx.release()
             aEx.release()
+        }
+    }
+
+    private fun muxMedia3(video: File, audio: File, out: File) {
+        val vEx = MediaExtractor().apply { setDataSource(video.path) }
+        val aEx = try {
+            MediaExtractor().apply { setDataSource(audio.path) }
+        } catch (e: Exception) { vEx.release(); throw e }
+        var m: androidx.media3.muxer.Mp4Muxer? = null
+        try {
+            val vIdx = track(vEx, "video/")
+            val aIdx = track(aEx, "audio/")
+            vEx.selectTrack(vIdx)
+            aEx.selectTrack(aIdx)
+            val fos = java.io.FileOutputStream(out)
+            m = androidx.media3.muxer.Mp4Muxer.Builder(fos).build()
+            val vt = m.addTrack(toFormat(vEx.getTrackFormat(vIdx)))
+            val at = m.addTrack(toFormat(aEx.getTrackFormat(aIdx)))
+            copyM3(vEx, m, vt)
+            copyM3(aEx, m, at)
+            m.close()
+            m = null
+            try { fos.close() } catch (_: Exception) {}
+        } finally {
+            try { m?.close() } catch (_: Exception) {}
+            vEx.release()
+            aEx.release()
+        }
+    }
+
+    /** A MediaExtractor format as media3 wants it, codec-specific data included. */
+    private fun toFormat(f: android.media.MediaFormat): androidx.media3.common.Format {
+        val b = androidx.media3.common.Format.Builder()
+        b.setSampleMimeType(f.getString(android.media.MediaFormat.KEY_MIME) ?: "")
+        val csd = ArrayList<ByteArray>()
+        var i = 0
+        while (true) {
+            val bb = try { f.getByteBuffer("csd-$i") } catch (e: Exception) { null } ?: break
+            val arr = ByteArray(bb.remaining()); bb.get(arr)
+            if (arr.isNotEmpty()) csd.add(arr)
+            i++
+            if (i > 4) break
+        }
+        if (csd.isNotEmpty()) b.setInitializationData(csd)
+        if (f.containsKey(android.media.MediaFormat.KEY_WIDTH)) b.setWidth(f.getInteger(android.media.MediaFormat.KEY_WIDTH))
+        if (f.containsKey(android.media.MediaFormat.KEY_HEIGHT)) b.setHeight(f.getInteger(android.media.MediaFormat.KEY_HEIGHT))
+        if (f.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE)) b.setSampleRate(f.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE))
+        if (f.containsKey(android.media.MediaFormat.KEY_CHANNEL_COUNT)) b.setChannelCount(f.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT))
+        return b.build()
+    }
+
+    private fun copyM3(ex: MediaExtractor, m: androidx.media3.muxer.Mp4Muxer, track: androidx.media3.muxer.Muxer.TrackToken) {
+        val buf = ByteBuffer.allocate(8 * 1024 * 1024)
+        val info = MediaCodec.BufferInfo()
+        while (true) {
+            buf.clear()
+            val n = ex.readSampleData(buf, 0)
+            if (n < 0) break
+            val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+                MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+            info.set(0, n, ex.sampleTime, flags)
+            m.writeSampleData(track, buf, info)
+            ex.advance()
         }
     }
 

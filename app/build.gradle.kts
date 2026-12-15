@@ -11,8 +11,8 @@ android {
         applicationId = "com.ahmed.fbclean5"
         minSdk = 29
         targetSdk = 34
-        versionCode = 64
-        versionName = "1.9.0"
+        versionCode = 65
+        versionName = "1.9.1"
     }
 
     // The signing key lives OUTSIDE the project, in private storage on the build machine, so every
@@ -52,5 +52,9 @@ dependencies {
     // The only runtime dependency: client hints. WebSettingsCompat.setUserAgentMetadata lives here,
     // and so does the document-start script that puts the same numbers into navigator.userAgentData.
     implementation("androidx.webkit:webkit:1.18.0")
+    // The platform MediaMuxer has no sample entry for AV1, and a reel offered only as AV1 is the case
+    // that used to end in a refusal. media3's Mp4Muxer writes AV1, Opus and everything the platform
+    // one writes, and takes the same MediaCodec.BufferInfo the copy loop already builds.
+    implementation("androidx.media3:media3-muxer:1.4.1")
     testImplementation("junit:junit:4.13.2")
 }

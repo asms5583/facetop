@@ -1306,7 +1306,8 @@ class MainActivity : Activity() {
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
-            "restore=$restoreState blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] dlwhy[$lastDlWhy] " + hostBit +
+            "restore=$restoreState blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] " +
+            "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify}] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
             "progressive=${Sniffer.allVideos().count { it.progressive }} audioSeen=${Sniffer.audioCount()} codecs[${Manifests.codecSummary()}] pick[$lastPick]"
@@ -1327,9 +1328,20 @@ class MainActivity : Activity() {
 
     private fun showGroup(g: Manifests.Group, onScreen: Double) {
         val audio = g.reps.filter { it.kind == "a" && Manifests.audioOk(it.codec) }.maxByOrNull { it.bw }
-        val opts = g.reps.filter { (it.kind == "v" && (Manifests.videoOk(it.codec) || Manifests.isVp9(it.codec))) || it.kind == "p" }
-            .sortedWith(compareBy({ it.kind != "v" }, { Manifests.isVp9(it.codec) }, { -it.bw }))
-        val skipped = g.reps.filter { it.kind == "v" && !Manifests.videoOk(it.codec) && !Manifests.isVp9(it.codec) }
+        // Order: AVC/HEVC first, then VP9, then AV1. AV1 is last because the phone decodes it in
+        // software only, and first choice should always be the rendition that plays natively.
+        fun rank(c: String): Int = when {
+            Manifests.isVp9(c) -> 1
+            Manifests.isAv1(c) -> 2
+            else -> 0
+        }
+        val opts = g.reps.filter {
+            (it.kind == "v" && (Manifests.videoOk(it.codec) || Manifests.isVp9(it.codec) || Manifests.isAv1(it.codec))) ||
+                it.kind == "p"
+        }.sortedWith(compareBy({ it.kind != "v" }, { rank(it.codec) }, { -it.bw }))
+        val skipped = g.reps.filter {
+            it.kind == "v" && !Manifests.videoOk(it.codec) && !Manifests.isVp9(it.codec) && !Manifests.isAv1(it.codec)
+        }
         if (opts.isEmpty() || (opts.all { it.kind == "v" } && audio == null)) {
             // Name the codec that was actually skipped. The old text printed a hardcoded «مثلاً VP9»,
             // and on this reel the skipped streams were AV1, not VP9 - his phone decodes VP9 fine, and
