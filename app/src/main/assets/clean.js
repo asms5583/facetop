@@ -726,6 +726,14 @@
 
   // Caption: lift the text layers that sit on the video and show them under the button row.
   var capN = 0;
+  // The lift is written once per caption, but a player can grow afterwards - the width fit applies on
+  // a later tick, the overflow valve refits, Facebook swaps in a rendition. A caption written for the
+  // old height then sits back on part of the picture. So the height it was written for is remembered,
+  // and the caption is re-lifted only when the video's height has moved by more than 8 px: one
+  // rewrite per real change, and a steady tick still writes nothing (LESSONS.md 5).
+  function capGrown(el, h) {
+    return !el.__fbcCapH || Math.abs(h - el.__fbcCapH) > 8;
+  }
   // How far the caption moves down, in the px a style takes. The video's height and the caption's top
   // are rects (screen px); the overlay video on the feed keeps his page zoom (pageZoom() clears it only on
   // reel and video paths), so the number is divided by the zoom at the moment of writing, the same rule
@@ -747,7 +755,8 @@
       var tw = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), n, seen = [];
       while ((n = tw.nextNode())) {
         if (!n.nodeValue || n.nodeValue.trim().length < 2) continue;
-        var el = n.parentElement; if (!el || el.__fbcCapDone) continue;
+        var el = n.parentElement;
+        if (!el || (el.__fbcCapDone && !capGrown(el, vr.height))) continue;
         var r = el.getBoundingClientRect();
         if (r.width === 0 || r.bottom < vr.top || r.top > vr.bottom || r.right < vr.left || r.left > vr.right) continue;
         var top = el;
@@ -756,7 +765,7 @@
           if (p.contains(v) || p.querySelector('[role="group"][aria-label="Video player"],[aria-label="Like"],[aria-label="Comment"],[aria-label="Share"]')) break;
           top = p;
         }
-        if (top.contains(v) || top.__fbcCap) continue;
+        if (top.contains(v) || (top.__fbcCap && !capGrown(top, vr.height))) continue;
         if (seen.indexOf(top) < 0) seen.push(top);
       }
       var zhc = parseFloat(document.documentElement.style.zoom) || 1;
@@ -764,7 +773,8 @@
         var t = seen[i];
         // A taller player pushes the lifted caption down: keep it on screen above the button row.
         var lift = capLift(vr.height, t.getBoundingClientRect().top, innerHeight, zhc);
-        t.__fbcCap = 1; t.style.setProperty('transform', 'translateY(' + lift + 'px)', 'important');
+        t.__fbcCap = 1; t.__fbcCapH = Math.round(vr.height);
+        t.style.setProperty('transform', 'translateY(' + lift + 'px)', 'important');
         t.style.setProperty('position', 'relative', 'important');
         t.style.setProperty('z-index', '5', 'important');
         t.style.setProperty('color', '#fff', 'important');

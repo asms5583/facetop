@@ -69,10 +69,16 @@ line - sets `justify-content:center` and gives its cells equal share (`flex:1 1 
   rendered as 219 and the caption stayed on the picture. It is now divided by the zoom at the moment of
   writing, like `barTick` and `reelHeight` (LESSONS.md 8); at zoom 1 the value is exactly what it was.
   `capLift()` is cut out of the file by the same harness (24/24).
+- **The lift follows the player.** The lift is written once per caption (`__fbcCap`), but the width fit
+  can grow the player on a later tick, the overflow valve can refit it, and Facebook can swap in a
+  rendition - after which the caption sits back on part of the picture. The height the lift was written
+  for is now remembered (`__fbcCapH`) and the caption is re-lifted only when the video's height has moved
+  by more than 8 px, so a steady tick still writes nothing.
 
 ## Tested
 
-- All eight JavaScript harnesses pass with this change: bar-zoom 43/43, fit-oscillation 19/19 (three
+- All nine JavaScript harnesses pass with this change: bar-zoom 43/43, video-path-caption 24/24,
+  fit-oscillation 19/19 (three
   new cases for the landscape rule: fitted once when it spans nothing, never again after a rebuild,
   never when it already fills the width),
   fit-valve 10/10, reel-height-tick 17/17, reel-size 13/13, restore 33/33, scan ALL PASSED,
