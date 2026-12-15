@@ -323,12 +323,13 @@ class MainActivity : Activity() {
      * renderer is frozen: the surface is never drawn again, and every script the app sends is queued
      * and never answered. That is a black screen with no way out, so it is worth one question.
      *
-     * The question is trivial (the literal 1) and the answer has 1.5 s to arrive. No answer, while
+     * The question is trivial (the literal 1) and the answer has 3 s to arrive - long enough that a
+     * phone busy with a big page and a garbage collection is not mistaken for a dead one. No answer, while
      * the app is still in front and the page has not changed under us, means the page is not running:
      * reload it once, with the saved place armed so he lands where he was. A slow page that does
      * answer is never touched, which is the rule that stopped the reloads he complained about.
      */
-    private fun probeAlive(deadlineMs: Long = 1500) {
+    private fun probeAlive(deadlineMs: Long = 3000) {
         if (loadingNow) return
         val answered = java.util.concurrent.atomic.AtomicBoolean(false)
         val atUrl = web.url
@@ -767,8 +768,9 @@ class MainActivity : Activity() {
                 hideError()
                 cleanInjected = false
                 if (url != null) { lastUrl = url; pageKey = keyOf(url) }
-                // harvest.js reads Facebook's own page; on any other site it is only noise.
-                if (Cfg.isFacebook(url)) view.evaluateJavascript(harvestJs, null)
+                // harvest.js is not injected here: at onPageStarted the document is empty, so there is
+                // nothing to harvest and the script was parsed for nothing. onPageFinished injects it
+                // once, when the page is actually there.
                 // Only when the WebView could not take a document-start script: late, but before the
                 // page has finished, which is the best this engine can do.
                 if (agentFallback) view.evaluateJavascript(agentJs, null)
@@ -1450,6 +1452,11 @@ class MainActivity : Activity() {
         val u = pendingRebuildUrl
         if (u != null) { pendingRebuildUrl = null; rebuildWeb(u) }
         try { web.onResume() } catch (_: Exception) {}
+        // onPause pauses this WebView's JavaScript timers; onResume is meant to resume them, and when
+        // it does not the page sits there with its timers dead - the "it goes stale, I have to
+        // refresh" case. resumeTimers() is the explicit call for that and costs nothing when they are
+        // already running.
+        try { web.resumeTimers() } catch (_: Exception) {}
         if (u != null) return
         atResume = snap()
         resumeHost = hostOf(web.url)

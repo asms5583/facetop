@@ -81,7 +81,7 @@ line - sets `justify-content:center` and gives its cells equal share (`flex:1 1 
   fit-oscillation 19/19 (three
   new cases for the landscape rule: fitted once when it spans nothing, never again after a rebuild,
   never when it already fills the width),
-  fit-valve 10/10, reel-height-tick 17/17, reel-size 13/13, restore 33/33, scan ALL PASSED,
+  fit-valve 10/10, reel-height-tick 17/17, reel-size 13/13, restore 34/34, scan ALL PASSED,
   visibility 14/14. They cover the fit machinery this build extends, which is the risky part.
 - The app builds: `gradle assembleRelease test`, 100 JVM tests, 0 failures.
 
@@ -91,3 +91,40 @@ No device. Nobody has opened a video page, and nobody has seen the row after cen
 is the piece with the least evidence behind it: the code writes only layout on a row Facebook already
 lays out as flex, but what his posts actually look like is not something I can see from here. The
 `row[...]` numbers in the next report will say whether it applied.
+
+## Speed and liveness
+
+His acceptance bar is the original app: fast, no black, and the post never lost. These changes work that
+bar from the tick and the resume path.
+
+- **One video measurement per tick, not three.** `mainVideo()` walks every `<video>` on the page and reads
+  its rect, which forces layout. Inside one 800 ms tick three callers ask it the same question -
+  `reelHeight()`, `isReel()` (through `onFullscreenVideo`) and `capTick()`. The answer is now kept for
+  400 ms, so a tick measures once. On a feed with several videos in memory this is the tick's most
+  expensive part, and it was being paid two or three times.
+- **`centerRows()` stops measuring posts it has already done.** The pass ran every 3.2 s, measured up to
+  eight posts with `getBoundingClientRect()`, and then found they were all already centred. A post that
+  has been centred (`__fbcRow`) or that the observer has reported off screen (`__fbcVis === false`) is now
+  skipped before any measurement, so a steady tick costs no layout at all.
+- **`harvest.js` is injected once per page.** It was evaluated at `onPageStarted` and again at
+  `onPageFinished`. At `onPageStarted` the document is empty, so there was nothing to read and the script
+  was parsed for nothing.
+- **JavaScript timers are resumed explicitly on return.** `onPause` pauses this WebView's timers;
+  `onResume` is meant to resume them, and when it does not the page keeps its timers dead - the page that
+  sits there stale until he refreshes. `resumeTimers()` is the explicit call, and it costs nothing when
+  the timers are already running.
+- **The resume restore no longer skips itself on the feed.** It refused to run whenever any video was
+  visible on screen, and the feed is full of videos, so his reports read `restore=resume/skipped` - the
+  restore almost never ran where Facebook actually drops him back to the top. A video merely visible in
+  the feed no longer blocks it; a video he opened, playing in a fixed layer over the screen, still does.
+- **The dead-page probe waits 3 s instead of 1.5 s.** A reload he did not ask for is now the failure
+  mode he complained about, so a phone busy with a big page and a garbage collection must not be mistaken
+  for a dead one.
+
+## What still reloads or freezes the page
+
+Nothing in FaceTop reloads on resume. The paths that can still reload, all of them conditional:
+`onRenderProcessGone` (Android killed the renderer - the page must be rebuilt), the error panel if it is
+on screen when he returns, the dead-page probe when JavaScript does not answer within 3 s, and a settings
+or menu reload he asks for. Android can also kill the whole app in the background under memory pressure;
+that reload is Android's and no app can prevent it.

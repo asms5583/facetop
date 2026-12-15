@@ -358,7 +358,15 @@
   // 66 wide and 190 tall (3*56 + 2*6 + 2*5). Every one of these is divided by the page zoom when it
   // is written (LESSONS.md 8 and 11).
   var ROW_W = 66, ROW_H = 190, BTN = 56, ROW_R = 36, ROW_PAD = 5, ROW_GAP = 6;
+  // The largest video on screen. Measuring every video forces a layout, and three callers ask the
+  // same question inside one tick (reelHeight, isReel through onFullscreenVideo, and capTick), so the
+  // answer is kept for a few hundred ms: one pass per tick instead of two or three. Nothing depends
+  // on it being fresher than that - every caller runs within the same tick.
+  var mvAt = 0, mvEl = null;
   function mainVideo() {
+    var now = Date.now();
+    if (mvEl && mvEl.isConnected !== false && (now - mvAt) < 400) return mvEl;
+    mvAt = now;
     var vs = document.querySelectorAll('video'), best = null, area = 0;
     for (var i = 0; i < vs.length; i++) {
       var r = vs[i].getBoundingClientRect();
@@ -366,6 +374,7 @@
       var vh = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
       if (vw * vh > area) { area = vw * vh; best = vs[i]; }
     }
+    mvEl = best;
     return best;
   }
   function fbBtn(labels) {
@@ -842,11 +851,16 @@
   function centerRows() {
     var arts = document.querySelectorAll(SEL), n = 0;
     for (var i = 0; i < arts.length && n < 8; i++) {
+      var a = arts[i];
+      // A post already centred needs no measurement at all, and one the observer has reported as off
+      // screen needs none either. That is what keeps a steady tick at zero layouts: before this, the
+      // pass measured up to eight posts every 3.2 s just to find they were all done.
+      if (a.__fbcRow || a.__fbcVis === false) continue;
       var r;
-      try { r = arts[i].getBoundingClientRect(); } catch (x) { continue; }
+      try { r = a.getBoundingClientRect(); } catch (x) { continue; }
       if (r.bottom < -200 || r.top > innerHeight + 200) continue;
       n++;
-      try { centerOne(arts[i]); } catch (x) {}
+      try { centerOne(a); } catch (x) {}
     }
   }
 
@@ -1144,11 +1158,22 @@
     window.__fbcSavedY = +y || 0; window.__fbcSavedH = +h || 0;
     var skip = false;
     try { if (onReelPath() || fbcVideoPath()) skip = true; } catch (x) {}
+    // A video that is merely visible in the feed is not a reason to skip: the feed scrolls under it,
+    // and putting him back on his post does not change which video plays. What must not be scrolled is
+    // a video he opened - the player in a fixed layer that covers the screen. Skipping for any visible
+    // video meant this restore almost never ran on the feed (his reports read resume/skipped), which
+    // is exactly where Facebook drops him back to the top.
     try {
       var vs = document.querySelectorAll('video');
       for (var i = 0; i < vs.length; i++) {
-        var r = vs[i].getBoundingClientRect();
-        if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < (window.innerHeight || 800)) skip = true;
+        var v = vs[i], r = v.getBoundingClientRect();
+        if (r.width < innerWidth * 0.9 || r.height < innerHeight * 0.3) continue;
+        var el = v, n = 0, fixed = false;
+        while (el && el !== document.body && n < 10) {
+          try { if (getComputedStyle(el).position === 'fixed') { fixed = true; break; } } catch (x) {}
+          el = el.parentElement; n++;
+        }
+        if (fixed) { skip = true; break; }
       }
     } catch (x) {}
     if (skip) { say('skipped'); return 'skipped'; }

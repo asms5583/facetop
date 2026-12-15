@@ -8,6 +8,11 @@ const block = src.slice(start, end);
 const SEL = '[role="article"]';
 
 function makeWorld() {
+  // The block runs as a plain function, so the viewport and computed style come from the real global
+  // scope, the way the WebView provides them. 360x800 is the phone these reports come from.
+  globalThis.innerWidth = 360;
+  globalThis.innerHeight = 800;
+  if (!globalThis.getComputedStyle) globalThis.getComputedStyle = () => ({ position: 'static' });
   const world = { scrollY: 0, scrollCalls: [], toCalls: [], status: null, pushed: [], lists: [], listeners: {} };
   world.articles = [];
   world.document = {
@@ -225,12 +230,29 @@ function check(name, ok, detail) {
     check('resume restore reports resume/ok', /^resume\/ok/.test(w.status || ''), 'status=' + w.status);
   }
   {
-    // Nothing on screen plays a video, so the guard lets it run.
+    // A video playing in the feed is not a reason to skip: the feed scrolls under it, and putting him
+    // back on his post does not change which video plays. Skipping for any visible video is what made
+    // this restore almost never run on the feed (his reports read resume/skipped).
     const w = makeWorld();
     w.addArticle('/posts/1111111111', 0);
-    w.document.querySelectorAll = (sel) => (sel === 'video' ? [{ getBoundingClientRect: () => ({ top: 100, bottom: 400, width: 360, height: 300 }) }] : []);
+    w.document.querySelectorAll = (sel) => (sel === 'video' ? [{ getBoundingClientRect: () => ({ top: 100, bottom: 400, width: 360, height: 300 }), parentElement: null }] : []);
     w.win.__fbcRestoreResume([{ k: '/posts/1111111111', f: '', off: 0 }], 0, 0);
-    check('resume restore is skipped while a video is on screen', w.status === 'resume/skipped', 'status=' + w.status);
+    await wait(600);
+    check('a feed video does not stop the restore', w.status !== 'resume/skipped', 'status=' + w.status);
+  }
+  {
+    // A video he opened, in a fixed layer over the screen: scrolling there would change the video, so
+    // the restore stays away.
+    const w = makeWorld();
+    w.addArticle('/posts/1111111111', 0);
+    const v = { getBoundingClientRect: () => ({ top: 0, bottom: 800, width: 360, height: 800 }) };
+    v.parentElement = { parentElement: null, getBoundingClientRect: () => ({ width: 360, height: 800 }) };
+    w.document.querySelectorAll = (sel) => (sel === 'video' ? [v] : []);
+    const saved = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = () => ({ position: 'fixed' });
+    w.win.__fbcRestoreResume([{ k: '/posts/1111111111', f: '', off: 0 }], 0, 0);
+    globalThis.getComputedStyle = saved;
+    check('the restore is skipped for a video opened in a fixed layer', w.status === 'resume/skipped', 'status=' + w.status);
     check('and it does not scroll', w.toCalls.length === 0 && w.scrollCalls.length === 0, JSON.stringify(w.toCalls));
   }
   {
