@@ -20,7 +20,7 @@ function cut(name) {
 const undo = cut('undoHeight');
 const reel = cut('reelHeight');
 const body = 'var heightOwner = null;\n' + undo + '\n' + reel + '\nreturn { reelHeight: reelHeight };';
-const make = new Function('mainVideo', 'isReel', 'onReelPath', 'document', 'innerWidth', 'innerHeight', 'reelTargetH', body);
+const make = new Function('mainVideo', 'isReel', 'onReelPath', 'fbcHomePath', 'document', 'innerWidth', 'innerHeight', 'reelTargetH', body);
 
 function player(zh) {
   const p = { boxH: 385, fbH: 385, writes: [], tries: 0 };
@@ -49,7 +49,7 @@ function check(name, ok, detail) {
 function world(p, opts) {
   const o = opts || {};
   const doc = { documentElement: { style: { zoom: String(o.zh || 0.77) } }, body: {}, fullscreenElement: null };
-  return make(() => p, () => o.reel !== false, () => !!o.reelPath, doc, 360, 735,
+  return make(() => p, () => o.reel !== false, () => !!o.reelPath, () => !!o.home, doc, 360, 735,
     (iw, ih, vw, vh) => Math.min(iw * vh / vw, ih - 96),
     (v) => {
       const f = v.__fbcH;
@@ -106,7 +106,7 @@ function world(p, opts) {
   const p = player(0.77);
   let on = true;
   const doc = { documentElement: { style: { zoom: '0.77' } }, body: {}, fullscreenElement: null };
-  const f = make(() => p, () => on, () => false, doc, 360, 735,
+  const f = make(() => p, () => on, () => false, () => false, doc, 360, 735,
     (iw, ih, vw, vh) => Math.min(iw * vh / vw, ih - 96),
     (v) => { const g = v.__fbcH; if (g) g.el.style.height = g.h; v.__fbcH = null; });
   f.reelHeight();
@@ -133,7 +133,7 @@ function world(p, opts) {
   b.boxH = 385;
   let main = a;
   const doc = { documentElement: { style: { zoom: '0.77' } }, body: {}, fullscreenElement: null };
-  const f = make(() => main, () => true, () => false, doc, 360, 735,
+  const f = make(() => main, () => true, () => false, () => false, doc, 360, 735,
     (iw, ih, vw, vh) => Math.min(iw * vh / vw, ih - 96),
     (v) => { const g = v.__fbcH; if (g) g.el.style.height = g.h; v.__fbcH = null; });
   f.reelHeight();
@@ -168,5 +168,12 @@ function world(p, opts) {
 }
 
 const bad = results.filter((r) => !r).length;
+{
+  const p = { style: { setProperty() { p.writes = (p.writes || 0) + 1; } }, videoWidth: 360, videoHeight: 640,
+    getBoundingClientRect: () => ({ width: 360, height: 300 }) };
+  const f = make(() => p, () => true, () => false, () => true, {}, 360, 735, () => 639);
+  f.reelHeight();
+  check('a feed video is never resized by the height rule', !p.writes, 'writes=' + p.writes);
+}
 console.log('\n' + (results.length - bad) + '/' + results.length + ' passed');
 process.exit(bad ? 1 : 0);

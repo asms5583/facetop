@@ -188,6 +188,12 @@
 
   function fitReels() {
     if (!C.fit) return;
+    // No sizing of any kind on a feed video, overlay player included.
+    if (fbcHomePath()) {
+      var hv = mainVideo();
+      if (hv && hv.__fbcFit) { undoFit(hv); hv.__fbcBad = 1; hv.__fbcWhy = 'left-reel'; }
+      return;
+    }
     var here = fitHere();
     if (here !== fitSeen) { fitSeen = here; fitApplies = 0; fitRefusals = 0; fitDead = null; landscapeDone = null; }
     if (fitDead === here) return;
@@ -345,6 +351,14 @@
   var heightOwner = null;
   function reelHeight() {
     var v = mainVideo();
+    // «صلح» - nothing of ours touches a video on the feed, the overlay player included. Facebook's
+    // player sizes itself from that element, and our height write on it (fitwhy=height-fill, h=1 in
+    // his report) is a change to the box it draws into. The rule stays on the reel path and the video
+    // page, which have their own URLs. Anything already written on the home path is restored here.
+    if (fbcHomePath()) {
+      if (heightOwner) { undoHeight(heightOwner); heightOwner = null; }
+      return;
+    }
     if (heightOwner && (heightOwner !== v || !v || !isReel() || document.fullscreenElement)) {
       undoHeight(heightOwner);
       heightOwner = null;
@@ -806,7 +820,9 @@
       // A video page is not a reel, but its caption sits over the picture exactly the same way, so it
       // gets the same lift. On a page whose caption is already below the player the walker finds no
       // overlapping text and nothing moves.
-      if (!(isReel() || onVideoPage()) || document.fullscreenElement) return;
+      // A video page and a reel, never the feed: on the feed the caption lift rewrote styles over
+      // Facebook's own overlay player while it was running.
+      if (!(onReelPath() || onVideoPage()) || document.fullscreenElement) return;
       var v = mainVideo(); if (!v) return;
       var vr = v.getBoundingClientRect();
       var box = v; for (var k = 0; k < 8 && box.parentElement; k++) { box = box.parentElement; var br = box.getBoundingClientRect(); if (br.width >= vr.width + 60) break; }
