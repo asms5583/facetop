@@ -811,7 +811,7 @@
   var ROW_LIKE = ['Like', 'أعجبني', 'إعجاب'];
   var ROW_CMT = ['Comment', 'تعليق'];
   var ROW_SHR = ['Share', 'مشاركة'];
-  var rowFound = 0, rowSet = 0, rowWhy = '-';
+  var rowFound = 0, rowSet = 0, rowWhy = '-', rowExtra = 0;
   function actBtn(root, labels) {
     var bs = root.querySelectorAll('[role="button"],[aria-label]');
     for (var i = 0; i < bs.length && i < 80; i++) {
@@ -834,14 +834,32 @@
     article.__fbcRow = 1;
     if (disp.indexOf('flex') < 0) { rowWhy = 'notflex:' + disp; return; }
     rowFound++;
-    row.style.setProperty('justify-content', 'center', 'important');
-    var cells = row.children;
+    // «لا خليهم بنفس القرب» - do not spread them. The three cells keep their own width and their own
+    // gaps; the group is moved to the middle as a unit by an automatic margin on each end. An auto
+    // margin absorbs the free space, and with one at each end of the group the space is split equally
+    // on both sides, so the group is centred without anything stretching. The cell that holds the blue
+    // «إرسال رسالة» pill, if the row has one, keeps its own width and is left at the right edge: the
+    // right auto margin sits at the end of the group, before the pill, so the free space on that side
+    // is still spent on the pill's left, not on the pill itself.
+    // Nothing here writes flex on the three cells. 1.8.8's first attempt set flex:1 1 0 on all four,
+    // which spread the buttons across the whole width and pulled the pill in with them.
+    var cells = row.children, extra = 0, first = null, last = null;
     for (var i = 0; i < cells.length; i++) {
-      cells[i].style.setProperty('flex', '1 1 0', 'important');
-      cells[i].style.setProperty('min-width', '0', 'important');
+      var c = cells[i];
+      var mine = false;
+      try { mine = c.contains(like) || c.contains(cmt) || c.contains(shr); } catch (x) {}
+      if (mine) { if (!first) first = c; last = c; }
+      else {
+        extra++;
+        // Its width is Facebook's business; only make sure nothing stretches or shrinks it.
+        c.style.setProperty('flex', '0 0 auto', 'important');
+      }
     }
+    if (first) first.style.setProperty('margin-left', 'auto', 'important');
+    if (last) last.style.setProperty('margin-right', 'auto', 'important');
+    rowExtra = extra;
     rowSet++;
-    rowWhy = 'ok';
+    rowWhy = extra ? 'ok+' + extra : 'ok';
   }
   // Only the posts near the screen, and at most eight of them per pass: this runs on the same tick
   // as everything else and must not become the reason the feed stutters.
@@ -998,7 +1016,7 @@
       ' dark=' + (C.dark ? 1 : 0) + ' bold=' + (C.bold ? 1 : 0) + ' textzoomAtLoad=' + (C.tz || '') +
       ' noreload=' + (C.noreload !== false ? 1 : 0) + '/vis=' + visBlocked +
       ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' videos=' + all +
-      ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' w=' + rowWhy + ']' +
+      ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' x=' + rowExtra + ' w=' + rowWhy + ']' +
       ' harvest=' + (window.__fbcHStats ? (window.__fbcHStats.n + '/' + Math.round(window.__fbcHStats.bytes / 1024) + 'KB/' + Math.round(window.__fbcHStats.ms) + 'ms') : 'off');
     if (!best) return out + ' taps=[' + taps.join(' ; ') + '] visible=none';
     var chain = [], el = best, n = 0, zbox = '';

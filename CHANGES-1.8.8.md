@@ -77,7 +77,7 @@ line - sets `justify-content:center` and gives its cells equal share (`flex:1 1 
 
 ## Tested
 
-- All nine JavaScript harnesses pass with this change: bar-zoom 50/50, video-path-caption 24/24,
+- All nine JavaScript harnesses pass with this change: bar-zoom 50/50, center-row 15/15, video-path-caption 24/24,
   fit-oscillation 19/19 (three
   new cases for the landscape rule: fitted once when it spans nothing, never again after a rebuild,
   never when it already fills the width),
@@ -153,3 +153,18 @@ never in the feed.
 composer row, which is why it was in the way. It is now 120 dp up: the composer is about 56 dp and the
 like/comment/share row above it about 48 dp, so 120 dp clears both and still reads as a separate control
 in the same bottom-left corner. Same size (44 dp), same menu, same actions.
+
+## The like / comment / share row
+
+«لا خليهم بنفس القرب» with «عاوز اقدر ادوس عليهم واوصلهم بيد واحدة»: the three buttons stay a compact
+group in the middle, every one within one-thumb reach, none pushed to the edges, none resized.
+
+- The group is moved as a unit: an automatic margin on each end (`margin-left:auto` on the first cell,
+  `margin-right:auto` on the last) absorbs the free space and splits it equally on both sides. Nothing
+  stretches, no gap changes, no button changes width.
+- The blue «إرسال رسالة» pill is left at the right edge. If it is a cell of the same row it keeps its own
+  width (`flex:0 0 auto`) and the right auto margin sits before it, so the free space on that side is
+  spent left of the pill, not on it. The report now carries `x=` - the number of extra cells the row has
+  - so the next run says whether the pill is in that row at all.
+- This replaces 1.8.8's first attempt, which set `flex:1 1 0` on every cell: that spread the three
+  across the full width and pulled the pill in with them.
