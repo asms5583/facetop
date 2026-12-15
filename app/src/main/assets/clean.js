@@ -1078,14 +1078,27 @@
   // Reads what is already on screen on the post he has open. It never signs in, never writes to
   // Facebook, and never navigates: the only thing it clicks is Facebook's own «عرض المزيد من
   // التعليقات» control, a bounded number of times, on his tap.
-  var CCLICK = 0, CDONE = 0;
+  // 1.9.5 assumed comments carry aria-label="Comment by ...". On his build they do not - his page shows
+  // Ramdan Mo · 3w with Reply underneath and nothing matching that label - so it reported zero. Four
+  // strategies now run in order, each counted, and the one that matched is named in the result.
+  var CCLICK = 0, CDONE = 0, CLAST = '';
   function cText(el) {
     var t = '';
     try { t = (el.innerText || el.textContent || '').trim(); } catch (x) {}
     return t.replace(/\s+/g, ' ');
   }
-  // The post on screen: the article nearest the middle of the viewport, never a comment inside one.
-  function cPost() {
+  var C_REPLY = /^(reply|رد|ردّ|الرد|إرد)$/i;
+  function cIsReplyText(t) { return C_REPLY.test((t || '').trim()); }
+  var C_TIME = /^(\d+)\s*(ث|ثانية|د|دقيقة|س|ساعة|ي|يوم|أ|أسبوع|ش|شهر|w|m|h|d|y|min|hr|s|hrs|mins)$/i;
+  function cLooksTime(t) { return C_TIME.test((t || '').trim()); }
+  var C_BAD = /^(reply|like|share|see more|عرض المزيد|رد|أعجبني|مشاركة|تعليق|comment|follow|متابعة|author|مؤلف|·|-)$/i;
+  function cNameOk(t) {
+    t = (t || '').trim();
+    return t.length >= 2 && t.length <= 40 && !C_BAD.test(t) && !cLooksTime(t) && /[\u0600-\u06FFa-zA-Z]/.test(t);
+  }
+  // The scope: the post on screen if there is one, otherwise the whole page - his post page may carry
+  // no [role="article"] at all, and that alone used to mean "no post".
+  function cScope() {
     var arts = document.querySelectorAll('[role="article"]'), best = null, bd = 1e9;
     for (var i = 0; i < arts.length; i++) {
       var a = arts[i];
@@ -1095,42 +1108,149 @@
       var d = Math.abs((r.top + r.bottom) / 2 - innerHeight / 2);
       if (d < bd) { bd = d; best = a; }
     }
-    return best;
+    if (best) return { el: best, how: 'article' };
+    var main = null;
+    try { main = document.querySelector('[role="main"]'); } catch (x) {}
+    return { el: main || document.body || document.documentElement, how: 'page' };
   }
-  function cComments(art) {
+  function cExtract(el) {
+    var author = '', time = '', body = '';
+    try {
+      var as = el.querySelectorAll('a[role="link"], a[href]');
+      for (var i = 0; i < as.length && i < 12; i++) {
+        var t = cText(as[i]);
+        if (!author && cNameOk(t)) { author = t; continue; }
+        if (!time && cLooksTime(t)) time = t;
+      }
+    } catch (x) {}
+    if (!author) {
+      try {
+        var st = el.querySelectorAll('strong, h3, h4');
+        for (var j = 0; j < st.length; j++) { var t2 = cText(st[j]); if (cNameOk(t2)) { author = t2; break; } }
+      } catch (x) {}
+    }
+    if (!time) {
+      try {
+        var all = el.querySelectorAll('span, div');
+        for (var q = 0; q < all.length && q < 40; q++) { var tq = cText(all[q]); if (tq.length <= 8 && cLooksTime(tq)) { time = tq; break; } }
+      } catch (x) {}
+    }
+    try {
+      var ps = el.querySelectorAll('div[dir="auto"], span[dir="auto"]');
+      for (var k = 0; k < ps.length; k++) {
+        var t3 = cText(ps[k]);
+        if (t3.length > body.length && !cIsReplyText(t3) && !cLooksTime(t3) && t3 !== author) body = t3;
+      }
+    } catch (x) {}
+    if (!body) body = '';
+    return { a: author.slice(0, 60), t: body.slice(0, 600), w: time };
+  }
+  function cHasReply(el) {
+    var bs = el.querySelectorAll('[role="button"], [aria-label]');
+    for (var i = 0; i < bs.length && i < 40; i++) { if (cIsReplyText(cText(bs[i]))) return true; }
+    return false;
+  }
+  function cPush(list, seen, it) {
+    if (!it.t || it.t.length < 2) return;
+    var key = it.a + '|' + it.t.slice(0, 60);
+    if (seen[key]) return;
+    seen[key] = 1;
+    list.push(it);
+  }
+  // 1. aria-label="Comment by ..." - what most builds use, and what his does not.
+  function cByAria(scope) {
     var out = [], seen = {};
-    var cs = art.querySelectorAll('[role="article"]');
+    var cs = scope.querySelectorAll('[aria-label]');
     for (var i = 0; i < cs.length && out.length < 400; i++) {
-      var c = cs[i];
       var label = '';
-      try { label = c.getAttribute('aria-label') || ''; } catch (x) {}
-      if (!/comment by|تعليق من|تعليق بواسطة/i.test(label)) continue;
-      var author = label.replace(/^comment by\s*/i, '').replace(/^(تعليق من|تعليق بواسطة)\s*/i, '').trim();
-      var body = '';
-      try {
-        var ps = c.querySelectorAll('div[dir="auto"], span[dir="auto"]');
-        for (var j = 0; j < ps.length; j++) {
-          var t = cText(ps[j]);
-          if (t.length > body.length) body = t;
-        }
-      } catch (x) {}
-      if (!body) body = cText(c).slice(0, 400);
-      var time = '';
-      try {
-        var ls = c.querySelectorAll('a[role="link"], a[href*="comment"]');
-        for (var k = 0; k < ls.length; k++) {
-          var lt = cText(ls[k]);
-          if (lt && lt.length <= 24) { time = lt; break; }
-        }
-      } catch (x) {}
-      var key = author + '|' + body.slice(0, 60);
-      if (seen[key]) continue;
-      seen[key] = 1;
-      out.push({ a: author.slice(0, 60), t: body.slice(0, 600), w: time });
+      try { label = cs[i].getAttribute('aria-label') || ''; } catch (x) {}
+      if (!/^comment by|^تعليق من|^تعليق بواسطة/i.test(label)) continue;
+      var it = cExtract(cs[i]);
+      if (!it.a) it.a = label.replace(/^(comment by|تعليق من|تعليق بواسطة)\s*/i, '').trim().slice(0, 60);
+      cPush(out, seen, it);
     }
     return out;
   }
-  var GOV = ['القاهرة','الجيزة','القليوبية','الشرقية','المنوفية','الدقهلية','الغربية','البحيرة','الإسكندرية','اسكندرية','كفر الشيخ','دمياط','بورسعيد','الإسماعيلية','السويس','شمال سيناء','جنوب سيناء','الفيوم','بني سويف','المنيا','أسيوط','سوهاج','قنا','الأقصر','أسوان','البحر الأحمر','الوادي الجديد','مطروح','بنها','شبرا','طنطا','الزقازيق','المنصورة','دمنهور','شبين','قويسنا','أشمون','الباجور','منوف','السادات','الخانكة','قليوب','طوخ','كفر شكر','بلبيس','أبو حماد','الزوامل','ميت غمر','تمي الأمديد','دكرنس','طلخا','المحلة','كفر الزيات','بسيون','سمنود','إيتاي البارود','دمنهور','كفر الدوار','أبو المطامير','الرحمانية','المراغة','طهطا','جرجا','البلينا','أخميم','دشنا','فرشوط','أبنود','قفط','إسنا','أرمنت','إدفو','كوم أمبو','نصر النوبة','دراو','الردسية','الشيخ زايد','6 أكتوبر','مدينة نصر','المعادي','حلوان','شبرا الخيمة','عين شمس','المرج','شبرا','الزمالك','المهندسين','الدقي','الهرم','فيصل','إمبابة','بولاق','السيدة زينب','مصر القديمة','حدائق القبة','العباسية','التحرير','وسط البلد'];
+  // 2. Blocks Facebook marks as articles that carry a Reply control: his comments are exactly that.
+  function cByArticle(scope) {
+    var out = [], seen = {};
+    var cs = scope.querySelectorAll('[role="article"]');
+    for (var i = 0; i < cs.length && out.length < 400; i++) {
+      if (!cHasReply(cs[i])) continue;
+      cPush(out, seen, cExtract(cs[i]));
+    }
+    return out;
+  }
+  // 3. Facebook's own comment markers, whatever the build calls them.
+  function cByData(scope) {
+    var out = [], seen = {};
+    var sel = '[data-commentid],[data-comment-id],[data-testid*="comment"],[data-ft*="comment"]';
+    var cs = [];
+    try { cs = scope.querySelectorAll(sel); } catch (x) {}
+    for (var i = 0; i < cs.length && out.length < 400; i++) {
+      cPush(out, seen, cExtract(cs[i]));
+    }
+    return out;
+  }
+  // 4. Nothing above matched: a block that has a name, a time, some text and a Reply control under it
+  //    is a comment. The smallest such blocks are taken, so a container of ten comments does not
+  //    become one comment.
+  function cByShape(scope) {
+    var out = [], seen = {}, cands = [];
+    var ds = scope.querySelectorAll('div');
+    for (var i = 0; i < ds.length && i < 600; i++) {
+      var d = ds[i];
+      var t = '';
+      try { t = d.textContent || ''; } catch (x) {}
+      if (t.length < 12 || t.length > 2000) continue;
+      if (!cHasReply(d)) continue;
+      cands.push(d);
+    }
+    // deepest first: a comment's own block sits inside any wrapper that also holds it
+    cands.sort(function (x, y) { return (x.textContent || '').length - (y.textContent || '').length; });
+    for (var k = 0; k < cands.length && out.length < 400; k++) {
+      var it = cExtract(cands[k]);
+      if (!it.a) continue;
+      cPush(out, seen, it);
+    }
+    return out;
+  }
+  // For a report that cannot find anything: what the likely containers actually are, never their text.
+  function cDiag(scope) {
+    var out = [], ds = scope.querySelectorAll('div');
+    for (var i = 0; i < ds.length && out.length < 6; i++) {
+      var d = ds[i], txt = '';
+      try { txt = d.textContent || ''; } catch (x) {}
+      if (txt.length < 20 || txt.length > 2000) continue;
+      if (!cHasReply(d)) continue;
+      var tag = (d.tagName || 'div').toLowerCase(), attrs = [];
+      try {
+        var at = d.attributes || [];
+        for (var j = 0; j < at.length && j < 6; j++) {
+          var n = at[j].name;
+          if (n === 'class' || n === 'style') continue;
+          var v = String(at[j].value || '').slice(0, 24);
+          attrs.push(n + '=' + v);
+        }
+      } catch (x) {}
+      out.push(tag + '[' + attrs.join(' ') + '] kids=' + (d.children ? d.children.length : 0) + ' len=' + txt.length);
+    }
+    return out;
+  }
+  function cComments(scope) {
+    var tries = [
+      ['aria', cByAria], ['article', cByArticle], ['data', cByData], ['shape', cByShape]
+    ];
+    var counts = [];
+    for (var i = 0; i < tries.length; i++) {
+      var list = [];
+      try { list = tries[i][1](scope) || []; } catch (x) { list = []; }
+      counts.push(tries[i][0] + '=' + list.length);
+      if (list.length > 0) return { list: list, how: tries[i][0], counts: counts.join(',') };
+    }
+    return { list: [], how: 'none', counts: counts.join(',') };
+  }
+  var GOV = ['القاهرة','الجيزة','القليوبية','الشرقية','المنوفية','الدقهلية','الغربية','البحيرة','الإسكندرية','اسكندرية','كفر الشيخ','دمياط','بورسعيد','الإسماعيلية','السويس','شمال سيناء','جنوب سيناء','الفيوم','بني سويف','المنيا','أسيوط','سوهاج','قنا','الأقصر','أسوان','البحر الأحمر','الوادي الجديد','مطروح','بنها','شبرا','طنطا','الزقازيق','المنصورة','دمنهور','شبين','قويسنا','أشمون','الباجور','منوف','السادات','الخانكة','قليوب','طوخ','كفر شكر','بلبيس','أبو حماد','ميت غمر','دكرنس','طلخا','المحلة','كفر الزيات','بسيون','سمنود','إيتاي البارود','كفر الدوار','أبو المطامير','الرحمانية','المراغة','طهطا','جرجا','البلينا','أخميم','دشنا','فرشوط','أبنود','قفط','إسنا','أرمنت','إدفو','كوم أمبو','نصر النوبة','دراو','الشيخ زايد','6 أكتوبر','مدينة نصر','المعادي','حلوان','شبرا الخيمة','عين شمس','المرج','الزمالك','المهندسين','الدقي','الهرم','فيصل','إمبابة','بولاق','السيدة زينب','مصر القديمة','حدائق القبة','العباسية','التحرير','وسط البلد'];
   function cPrices(list) {
     var out = [];
     for (var i = 0; i < list.length; i++) {
@@ -1173,31 +1293,38 @@
     if (CDONE) return 'busy';
     CDONE = 1;
     var clicks = Math.max(0, Math.min(8, +maxClicks || 0));
-    var art = cPost();
-    if (!art) { CDONE = 0; cReport({ error: 'nopost' }); return 'nopost'; }
-    var n = 0, last = -1;
+    var sc = cScope();
+    var scope = sc.el;
+    if (!scope) { CDONE = 0; cReport({ error: 'nopost' }); return 'nopost'; }
+    var n = 0, last = -1, how = '', counts = '';
     function step() {
-      var now = cComments(art).length;
-      if (n >= clicks || now === last) { finish(now); return; }
+      var r = cComments(scope);
+      var now = r.list.length;
+      how = r.how; counts = r.counts;
+      if (n >= clicks || now === last) { finish(); return; }
       last = now;
       var what = cMore();
       n++;
-      if (!what) { finish(now); return; }
+      if (!what) { finish(); return; }
       setTimeout(step, 1200);
     }
-    function finish(count) {
-      var list = cComments(art);
+    function finish() {
+      var r = cComments(scope);
+      var list = r.list;
       var post = '';
       try {
-        var ps = art.querySelectorAll('div[dir="auto"]');
+        var ps = scope.querySelectorAll('div[dir="auto"]');
         for (var i = 0; i < ps.length && i < 12; i++) {
           var t = cText(ps[i]);
           if (t.length > post.length && t.length > 20) post = t;
         }
       } catch (x) {}
       var pr = cPrices(list);
+      var diag = list.length ? [] : cDiag(scope);
+      CLAST = r.how + ' ' + r.counts;
       CDONE = 0;
-      cReport({ post: post.slice(0, 300), n: list.length, clicks: n, comments: list, prices: pr });
+      cReport({ post: post.slice(0, 300), n: list.length, clicks: n, how: r.how, counts: r.counts,
+                scope: sc.how, comments: list, prices: pr, diag: diag });
     }
     step();
     return 'go';

@@ -1376,19 +1376,34 @@ class MainActivity : Activity() {
         }
         val n = o.optInt("n", 0)
         val clicks = o.optInt("clicks", 0)
+        val how = o.optString("how", "?")
+        val counts = o.optString("counts", "?")
+        val scope = o.optString("scope", "?")
         val prices = o.optJSONArray("prices") ?: org.json.JSONArray()
-        lastCollect = "n=" + n + " clicks=" + clicks + " prices=" + prices.length()
+        lastCollect = "n=" + n + " clicks=" + clicks + " prices=" + prices.length() + " how=" + how + " [" + counts + "]"
         Log.event(this, "collect id=" + launchId + " " + lastCollect)
         if (n == 0) {
+            // What the page actually looks like where a comment should be: tag and attributes only,
+            // never the text. That is what the next build targets instead of another guess.
+            val diag = o.optJSONArray("diag") ?: org.json.JSONArray()
+            val sb = StringBuilder("مفيش تعليقات اتقريت على الصفحة دي.\n\n")
+            sb.append("الطريقة: ").append(scope).append(" — ").append(counts).append("\n\n")
+            if (diag.length() > 0) {
+                sb.append("شكل الصفحة عند التعليقات:\n")
+                for (i in 0 until diag.length()) sb.append("• ").append(diag.optString(i)).append("\n")
+                Log.event(this, "collect-diag " + diag.toString().take(600))
+            }
+            sb.append("\nابعت «نسخ التقرير» وأنا أظبطه على الشكل ده.")
             AlertDialog.Builder(this)
                 .setTitle("مفيش تعليقات")
-                .setMessage("مفيش تعليقات محمّلة على البوست ده. افتح التعليقات الأول وبعدين جرّب تاني.")
-                .setPositiveButton("تمام", null)
+                .setMessage(sb.toString())
+                .setPositiveButton("نسخ التقرير") { _, _ -> copyReport() }
+                .setNegativeButton("إغلاق", null)
                 .show()
             return
         }
         val sb = StringBuilder()
-        sb.append("تعليقات: ").append(n)
+        sb.append("تعليقات: ").append(n).append("  [").append(how).append("]")
         if (clicks > 0) sb.append(" (وسّعت التعليقات ").append(clicks).append(" مرة)")
         sb.append("\nأسعار: ").append(prices.length()).append("\n\n")
         for (i in 0 until Math.min(prices.length(), 12)) {

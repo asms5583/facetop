@@ -3,7 +3,7 @@
 // checks the number, the unit and the region against comments written the way his feed writes them.
 const fs = require('fs');
 const src = fs.readFileSync(process.env.CLEAN_JS || (__dirname + '/../app/src/main/assets/clean.js'), 'utf8');
-const start = src.indexOf('  var GOV = [');
+const start = src.indexOf('  var C_REPLY = ');
 const end = src.indexOf('  function cMore()');
 if (start < 0 || end < 0) throw new Error('block markers not found');
 const block = src.slice(start, end);
@@ -13,7 +13,7 @@ function check(name, ok, detail) {
   results.push(ok);
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' :: ' + detail : ''));
 }
-const f = new Function(block + '\nreturn { cPrices: cPrices };')();
+const f = new Function('document', block + '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk };')({ querySelectorAll: () => [], querySelector: () => null });
 const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
 
 // A plain kilo price with a region.
@@ -62,6 +62,16 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
 {
   const p = prices('40 EGP per kilo in Cairo');
   check('a Latin price is read', p.length === 1 && p[0].v === 40, JSON.stringify(p));
+}
+// The helpers the four detection strategies lean on. They are what decides whether a block of the page
+// is a comment, so they are tested on their own.
+{
+  check('Reply is a reply control', f.cIsReplyText('Reply') && f.cIsReplyText('رد') && f.cIsReplyText('ردّ'));
+  check('Like is not', !f.cIsReplyText('Like') && !f.cIsReplyText('أعجبني'));
+  check('3w is a time', f.cLooksTime('3w') && f.cLooksTime('3 أ') && f.cLooksTime('12 د'));
+  check('a price is not a time', !f.cLooksTime('40 جنيه'));
+  check('a person name is a name', f.cNameOk('Ramdan Mo') && f.cNameOk('Ghorab.ws - غراب'));
+  check('a control label is not a name', !f.cNameOk('Reply') && !f.cNameOk('عرض المزيد') && !f.cNameOk('3w'));
 }
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');
