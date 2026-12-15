@@ -647,6 +647,11 @@
   var barState = '-';
   function barTick() {
     try {
+      // On the feed the strip cannot belong to a post - the only video it could belong to is one he
+      // opened in the overlay player, and that player brings its own controls. Walking every video on
+      // the page every tick to establish that was the most expensive thing the tick did there: 12
+      // videos, 12 forced layout reads, eight times a second, for a strip that stays hidden.
+      if (fbcHomePath()) { hideBar(bar); barState = 'feed-skip'; return; }
       // In true fullscreen only the fullscreen element's subtree is rendered, so the row has to live
       // inside it. 1.0-1.2 skipped fullscreen entirely; 1.3 shows the row there, above the seek bar.
       var fsEl = document.fullscreenElement;
@@ -1039,9 +1044,10 @@
 
   // One shared 800 ms tick for reels/bar/caption/page-zoom instead of four separate timers,
   // so the page has less main-thread work while the feed scrolls.
-  var tickN = 0;
+  var tickN = 0, tickMs = 0;
   setInterval(function () {
     if (pageHidden()) return;
+    var t0 = (window.performance && performance.now) ? performance.now() : 0;
     tickN++;
     try { reelState(); pageZoom(); barTick(); } catch (x) {}
     try { reelHeight(); } catch (x) {}
@@ -1049,6 +1055,7 @@
     if (C.fit) { try { capTick(); } catch (x) {} }
     if ((tickN % 4) === 0) { try { centerRows(); } catch (x) {} }
     if ((tickN % 8) === 0) { try { chromeTick(); } catch (x) {} }
+    if (t0) tickMs = Math.round(((performance.now ? performance.now() : 0) - t0) * 10) / 10;
   }, 800);
 
   // ---------- what the page itself does, counted for the report ----------
@@ -1177,7 +1184,31 @@
       ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' videos=' + all +
       ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' x=' + rowExtra + ' w=' + rowWhy + ']' +
       ' r=' + rowRule + ' n=' + rowCounts + ' bar[' + barState + ']' +
-      ' ads[m=' + adHideN + ' s=' + scanN + ']' +
+      ' ads[m=' + adHideN + ' s=' + scanN + ']' + ' tick[' + tickMs + 'ms]' +
+      // Which video the report is talking about, whether any of our sizing is on it, and what is
+      // actually on top of its centre - the three things that separate "we resized it" from "one of
+      // our elements swallowed the tap" from "Facebook's own player is not starting".
+      (function () {
+        var bv = null, ba = 0;
+        try {
+          var vs = document.querySelectorAll('video');
+          for (var i = 0; i < vs.length; i++) {
+            var r = vs[i].getBoundingClientRect(), a = fbcOnScreen(r);
+            if (a > ba) { ba = a; bv = vs[i]; }
+          }
+        } catch (x) {}
+        if (!bv) return ' vids[none]';
+        var u = '';
+        try {
+          var rr = bv.getBoundingClientRect();
+          var el = document.elementFromPoint(Math.round((rr.left + rr.right) / 2), Math.round((rr.top + rr.bottom) / 2));
+          if (el) u = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && el.className.length < 30 ? '.' + String(el.className).split(' ')[0] : '');
+        } catch (x) {}
+        return ' vids[fit=' + (bv.__fbcFit ? 1 : 0) + ' h=' + (bv.__fbcH ? 1 : 0) + ' pz=' + (C.pz || 100) + ']' +
+          ' under=' + (u || '-') +
+          ' play[paused=' + (bv.paused ? 1 : 0) + ' rs=' + (bv.readyState || 0) + ' ns=' + (bv.networkState || 0) +
+          ' err=' + (bv.error ? bv.error.code : 0) + ']';
+      })() +
       (rowSeen ? ' lbl=[' + rowSeen.replace(/,$/, '') + ']' : '') +
       ' harvest=' + (window.__fbcHStats ? (window.__fbcHStats.n + '/' + Math.round(window.__fbcHStats.bytes / 1024) + 'KB/' + Math.round(window.__fbcHStats.ms) + 'ms') : 'off');
     if (!best) return out + ' taps=[' + taps.join(' ; ') + '] visible=none';
