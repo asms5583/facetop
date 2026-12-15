@@ -100,24 +100,28 @@ function run(env) {
   const env = makeEnv({ zh: 0.77, iw: 360, ih: 735, top: 222, w: 360, h: 639, vw: 720, vh: 1280 });
   const bar = run(env);
   const rect = bar.getBoundingClientRect();
-  // The strip is 154 px tall and centred on the picture: 222 + 639/2 - 77 = 464.5.
-  check('zoomed page: strip is centred on the picture',
-    Math.abs(rect.top - 447) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 447');
+  // The picture runs past the bottom of the screen (222 + 639 = 861 on a 735 screen), so the strip
+  // goes as low as it can and stops on the screen edge: 735 - 190 - 8 = 537.
+  check('zoomed page: the strip sits at the bottom of the picture, on screen',
+    Math.abs(rect.top - 537) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 537');
   check('zoomed page: the style written is the page-space value',
-    Math.abs(parseFloat(bar.__props.top) - 447 / 0.77) <= 1, 'top=' + bar.__props.top);
+    Math.abs(parseFloat(bar.__props.top) - 537 / 0.77) <= 1, 'top=' + bar.__props.top);
   check('zoomed page: the whole strip stays on screen',
     rect.top >= 0 && rect.top + 190 <= env.ih + 1, 'rect.top=' + rect.top.toFixed(1));
 }
 
-// A picture that fits on the screen: the row goes INSIDE it, 10 px above its bottom edge.
+// A picture that fits on the screen: the row goes INSIDE it, 10 px above its bottom edge - his
+// «جوه الفيديو», the strip on the video's own bottom edge the way a player's controls sit.
 {
   const env = makeEnv({ zh: 1, iw: 360, ih: 735, top: 0, w: 360, h: 640, vw: 720, vh: 1280 });
   const bar = run(env);
   const rect = bar.getBoundingClientRect();
-  check('unzoomed page: strip is centred on the picture',
-    Math.abs(rect.top - 225) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 225');
-  check('unzoomed page: style is the same number', Math.abs(parseFloat(bar.__props.top) - 225) <= 1,
+  check('unzoomed page: the strip sits on the picture\'s bottom edge',
+    Math.abs(rect.top - 440) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 440');
+  check('unzoomed page: style is the same number', Math.abs(parseFloat(bar.__props.top) - 440) <= 1,
     'top=' + bar.__props.top);
+  check('unzoomed page: it is 10 px in from the picture\'s left edge',
+    Math.abs(rect.left - 10) <= 1, 'rect.left=' + rect.left.toFixed(1));
   check('unzoomed page: the strip is marked as inside', bar.__fbcIn === 1, 'in=' + bar.__fbcIn);
   check('unzoomed page: the whole strip stays inside the picture',
     rect.top >= 0 && rect.top + 190 <= 640 + 1, 'top=' + rect.top.toFixed(1));
@@ -128,38 +132,63 @@ function run(env) {
   const env = makeEnv({ zh: 0.77, iw: 360, ih: 735, top: 100, w: 360, h: 400, vw: 720, vh: 800 });
   const bar = run(env);
   const rect = bar.getBoundingClientRect();
-  check('zoomed short picture: strip is centred on it',
-    Math.abs(rect.top - 205) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 205');
+  // Picture bottom 500, strip 190 tall, 10 px in: 300.
+  check('zoomed short picture: the strip sits on the picture\'s bottom edge',
+    Math.abs(rect.top - 300) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 300');
   check('zoomed short picture: style is the page-space value',
-    Math.abs(parseFloat(bar.__props.top) - 205 / 0.77) <= 1, 'top=' + bar.__props.top);
+    Math.abs(parseFloat(bar.__props.top) - 300 / 0.77) <= 1, 'top=' + bar.__props.top);
 }
 
-// A picture too short to hold the strip, with no gutter to its left: the strip sits over the
-// picture with its bottom edge on the picture's bottom edge. It must never hang below the picture,
-// which is where the avatar, the Follow row and the caption are.
+// A picture too short and too narrow for either shape: the strip keeps its bottom on the picture's
+// bottom edge and its top goes above the picture. It must never hang below it, which is where the
+// avatar, the Follow row and the caption are.
 {
   const env = makeEnv({ zh: 1, iw: 360, ih: 735, top: 300, w: 360, h: 100, vw: 640, vh: 360 });
   const bar = run(env);
   const rect = bar.getBoundingClientRect();
+  // Picture: 177.8 x 100 at (91, 300), bottom 400. Too narrow for the sideways strip, so it stays
+  // upright, 10 px in from the left, its bottom 10 px above the picture's bottom edge: 400-190-10.
   check('short picture: the strip sits on the picture, not under it',
-    Math.abs(rect.top - 210) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 210');
+    Math.abs(rect.top - 200) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 200');
   check('short picture: it never hangs below the picture',
     rect.top + 190 <= 400 + 1, 'bottom=' + (rect.top + 190).toFixed(1));
+  check('short picture: it stays inside the picture horizontally',
+    rect.left >= 91 - 1 && rect.left + 66 <= 269 + 1, 'left=' + rect.left.toFixed(1));
   check('short picture: the strip says it is outside', bar.__fbcIn === 0, 'in=' + bar.__fbcIn);
 }
 
+// A landscape player that can hold the strip only sideways: it turns, and still sits on the bottom
+// edge inside the picture. This is the shape a player's controls have.
+{
+  const env = makeEnv({ zh: 1, iw: 360, ih: 735, top: 200, w: 300, h: 120, vw: 1280, vh: 512 });
+  const bar = run(env);
+  const rect = bar.getBoundingClientRect();
+  check('landscape player: the strip turns on its side', bar.__props['flex-direction'] === 'row',
+    'dir=' + bar.__props['flex-direction']);
+  check('landscape player: it is 190 wide and 66 tall',
+    Math.abs(parseFloat(bar.__props.width) - 190) <= 1 && Math.abs(parseFloat(bar.__props.height) - 66) <= 1,
+    'w=' + bar.__props.width + ' h=' + bar.__props.height);
+  check('landscape player: it sits on the picture\'s bottom edge',
+    Math.abs(rect.top - 244) <= 1, 'rect.top=' + rect.top.toFixed(1) + ' intended 244');
+  check('landscape player: the whole strip is inside the picture',
+    rect.top >= 200 - 1 && rect.top + 66 <= 320 + 1 && rect.left >= 0 && rect.left + 190 <= 300 + 1,
+    'rect=' + rect.top.toFixed(1) + '/' + rect.left.toFixed(1));
+  check('landscape player: it is marked as inside', bar.__fbcIn === 1, 'in=' + bar.__fbcIn);
+}
+
 // His 8 December screenshot, in numbers: a 144x144 square picture at x=72, page 360 wide, with the
-// avatar, the Follow row and the caption below it. The strip belongs in that 72 px gutter.
+// avatar, the Follow row and the caption below it. The strip used to go in the 72 px gutter beside
+// the picture; «جوه الفيديو» moves it inside the picture, on its bottom edge.
 {
   const env = makeEnv({ zh: 1, iw: 360, ih: 735, top: 267, w: 144, h: 144, vw: 360, vh: 360, left: 72 });
   const bar = run(env);
   const rect = bar.getBoundingClientRect();
-  check('his page: the strip goes in the gutter left of the picture',
-    rect.left + 66 <= 72 + 1, 'left=' + rect.left.toFixed(1) + ' right=' + (rect.left + 66).toFixed(1));
-  // A 144 px picture cannot hold a 182 px strip, so it is centred but stopped at the picture's
-  // bottom edge: 411 - 182 = 229.
-  check('his page: it stops at the picture\'s bottom edge', Math.abs(rect.top - 221) <= 1,
-    'top=' + rect.top.toFixed(1) + ' intended 221');
+  check('his page: the strip is inside the picture, not in the gutter',
+    rect.left >= 72 && rect.left + 66 <= 216 + 1, 'left=' + rect.left.toFixed(1) + ' right=' + (rect.left + 66).toFixed(1));
+  // A 144 px picture cannot hold a 190 px strip: its bottom sits 10 px above the picture's bottom
+  // edge, 411 - 190 - 10 = 211, and its top goes above the picture.
+  check('his page: it stops at the picture\'s bottom edge', Math.abs(rect.top - 211) <= 1,
+    'top=' + rect.top.toFixed(1) + ' intended 211');
   check('his page: it does not reach the caption row below the picture',
     rect.top + 190 <= 411 + 1, 'bottom=' + (rect.top + 190).toFixed(1));
 }
@@ -169,8 +198,8 @@ function run(env) {
   const env = makeEnv({ zh: 1, iw: 360, ih: 735, top: 0, w: 213, h: 369, vw: 720, vh: 1246, left: 37 });
   const bar = run(env);
   const rect = bar.getBoundingClientRect();
-  check('strip sits at the left edge of the picture', Math.abs(rect.left - (37 + 8)) <= 1,
-    'rect.left=' + rect.left.toFixed(1) + ' intended ' + (37 + 8));
+  check('strip sits at the left edge of the picture', Math.abs(rect.left - (37 + 10)) <= 1,
+    'rect.left=' + rect.left.toFixed(1) + ' intended ' + (37 + 10));
   check('strip stays inside the picture horizontally',
     rect.left >= 37 - 1 && rect.left + 66 <= 250 + 1, 'left=' + rect.left.toFixed(1));
   check('strip is not across the middle of the picture',
@@ -184,11 +213,10 @@ function run(env) {
   const rect = bar.getBoundingClientRect();
   check('a picture at the right edge keeps the strip on screen',
     rect.left + 66 <= env.iw + 1, 'left=' + rect.left.toFixed(1) + ' strip end=' + (rect.left + 66));
-  // The 200 px of black left of the picture is the free space, so the strip is centred in it:
-  // (200 - 66) / 2 = 67, written in page space.
+  // Inside the picture now, 10 px in from its left edge: 210, written in page space.
   check('the left is written in page space',
-    Math.abs(parseFloat(bar.__props.left) - 67 / 0.77) <= 1, 'left=' + bar.__props.left);
-  check('and it is clear of the picture', rect.left + 66 <= 200 + 1, 'right=' + (rect.left + 66).toFixed(1));
+    Math.abs(parseFloat(bar.__props.left) - 210 / 0.77) <= 1, 'left=' + bar.__props.left);
+  check('and it is inside the picture', rect.left >= 200 - 1, 'left=' + rect.left.toFixed(1));
 }
 
 // A steady tick writes nothing: the strip is already where it belongs.

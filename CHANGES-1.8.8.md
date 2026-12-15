@@ -77,7 +77,7 @@ line - sets `justify-content:center` and gives its cells equal share (`flex:1 1 
 
 ## Tested
 
-- All nine JavaScript harnesses pass with this change: bar-zoom 43/43, video-path-caption 24/24,
+- All nine JavaScript harnesses pass with this change: bar-zoom 50/50, video-path-caption 24/24,
   fit-oscillation 19/19 (three
   new cases for the landscape rule: fitted once when it spans nothing, never again after a rebuild,
   never when it already fills the width),
@@ -128,3 +128,21 @@ Nothing in FaceTop reloads on resume. The paths that can still reload, all of th
 on screen when he returns, the dead-page probe when JavaScript does not answer within 3 s, and a settings
 or menu reload he asks for. Android can also kill the whole app in the background under memory pressure;
 that reload is Android's and no app can prevent it.
+
+## The strip: inside the video only
+
+He answered the pill question with «جوه الفيديو»: the strip stays, but only inside a video he has opened,
+never in the feed.
+
+- **Placement is the picture's own bottom edge.** The strip used to go in the black gutter beside the
+  picture, or under it, depending on what fitted. It now sits inside the picture, 10 px in from its left
+  edge, with its bottom 10 px above the picture's bottom edge - where a player's controls sit, and clear
+  of the caption and the comment row below.
+- **A landscape player gets the strip turned on its side.** A short picture cannot hold a 190 px tall
+  strip, and the sideways shape (190 x 66) is the shape a player's controls have anyway. It is used only
+  when the upright strip does not fit and the sideways one does. A picture too small for either keeps the
+  strip's bottom on the picture's bottom edge and lets its top go above the picture, rather than spill
+  into the caption.
+- **The feed gets no strip at all.** The feed veto was already absolute; on the home page the strip now
+  also needs a fixed layer over the page that takes at least 80% of the width and 45% of the height -
+  the overlay player - so a feed card in a fixed wrapper cannot qualify.

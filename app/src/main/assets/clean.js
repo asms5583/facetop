@@ -552,8 +552,15 @@
     // floor so thumbnails and off-screen slivers still cannot place the strip.
     if (route === 'reel-detail') return w >= 64 && h >= 48 ? '' : 'area';
     if (w * h < innerWidth * innerHeight * 0.05) return 'area';
-    if (route === 'reels' || route === 'video' || fbcFixedAncestor(v)) return '';
-    if (route === 'home') return 'path';
+    if (route === 'reels' || route === 'video') return '';
+    // On the feed page only a video he opened counts: a fixed layer over it that takes most of the
+    // screen, which is what the overlay player is. A feed card is full width but short, so the height
+    // test is the one that separates them. «مفيش شريط في الفيد» - the strip has no place in the feed.
+    if (route === 'home') {
+      if (!fbcFixedAncestor(v)) return 'path';
+      return (w >= innerWidth * 0.8 && h >= innerHeight * 0.45) ? '' : 'path';
+    }
+    if (fbcFixedAncestor(v)) return '';
     return w >= innerWidth * 0.6 && h >= innerHeight * 0.25 ? '' : 'path';
   }
   // Keep the target while it still qualifies so a preloading video cannot steal the strip.
@@ -662,37 +669,25 @@
       // caption bottom-left and the like/comment/share rail bottom-right. The left edge at mid height
       // is the one place Facebook leaves empty, so the strip reads as ours at a glance, and it stays
       // clear of the caption, the rail and the back arrow.
-      var EDGE = 8;
-      // Where the strip goes, in order of preference. His screenshot showed the old rule's failure:
-      // the picture was too short to hold the strip, so it went UNDER it - straight over the page
-      // avatar, the Follow row and the caption, which is also why presses there went to the page.
-      //  1. the black gutter left of the picture, if it is at least as wide as the strip (his page:
-      //     72 px of black, the one part of that screen nothing else uses);
-      //  2. inside the picture at its left edge, centred, when the picture is tall enough;
-      //  3. otherwise still over the picture, with its bottom edge on the picture's bottom edge, so
-      //     it never crosses into the caption row.
-      var inside = true, bt, cx;
-      if (fsEl) {
-        // Every pixel is video in true fullscreen: the strip goes at the left edge, mid screen, away
-        // from Facebook's seek bar at the bottom and its title at the top.
-        cx = EDGE; bt = Math.round(innerHeight / 2 - ROW_H / 2); inside = true;
-      } else if (pr.left >= ROW_W + 4) {
-        cx = Math.round((pr.left - ROW_W) / 2);
-        // Centred on the picture, but never lower than its bottom edge: the gutter is free space,
-        // the row under the picture is not.
-        bt = Math.min(Math.round(pr.top + pr.height / 2 - ROW_H / 2), Math.round(pr.bottom - ROW_H));
-        inside = false;
-      } else if (pr.height >= ROW_H + 16) {
-        cx = Math.round(pr.left + EDGE);
-        bt = Math.round(pr.top + pr.height / 2 - ROW_H / 2);
-      } else {
-        cx = Math.round(pr.left + EDGE);
-        bt = Math.round(pr.bottom - ROW_H);
-        inside = false;
-      }
-      if (bt > innerHeight - ROW_H - 8) bt = innerHeight - ROW_H - 8;
+      // Where the strip goes. He answered the pill question with «جوه الفيديو»: the strip stays, but
+      // only inside a video he has opened, sitting on that video's own bottom edge the way a player's
+      // controls do - never in the feed, never over a post's text or the comment row under the picture.
+      // The old rules put it in the black gutter beside the picture, or under it; that is what he was
+      // looking at when he said it was not inside the video.
+      var INSET = 10;
+      // A short landscape player cannot hold the tall strip. It gets the same strip turned on its side
+      // - the shape a player's controls have anyway - which fits a picture as short as 86 px.
+      var horiz = pr.width >= ROW_H + INSET * 2 && pr.height >= ROW_W + INSET * 2 &&
+        (pr.height < ROW_H + INSET * 2 || pr.width < ROW_W + INSET * 2);
+      var BW = horiz ? ROW_H : ROW_W, BH = horiz ? ROW_W : ROW_H;
+      // Bottom edge, left side, inside the picture.
+      var inside = true, cx = Math.round(pr.left + INSET), bt = Math.round(pr.bottom - BH - INSET);
+      // A picture too small to hold even the sideways strip keeps the strip's bottom on the picture's
+      // bottom edge and lets its top go above it, rather than spill into the caption below.
+      if (pr.height < BH + INSET * 2 || pr.width < BW + INSET * 2) inside = false;
+      if (bt > innerHeight - BH - 8) bt = innerHeight - BH - 8;
       if (bt < 8) bt = 8;
-      if (cx > innerWidth - ROW_W - 4) cx = innerWidth - ROW_W - 4;
+      if (cx > innerWidth - BW - 4) cx = innerWidth - BW - 4;
       if (cx < 4) cx = 4;
       // Write only when the numbers change. The tick runs every 800 ms and the strip is usually in
       // the same place; writing the same left/top again is a layout the page does not need, and
@@ -701,11 +696,13 @@
       // moment it is written. Before 1.8 only top and left were: below 100% zoom the strip shrank
       // while the placement maths kept aiming at a size it no longer had, and crossing between the
       // feed and a player changed the zoom under it - the buttons grew and shrank before settling.
-      if (b.__fbcZh !== zh) {
-        b.__fbcZh = zh;
-        b.style.setProperty('width', (ROW_W / zh) + 'px', 'important');
-        b.style.setProperty('height', (ROW_H / zh) + 'px', 'important');
-        b.style.setProperty('border-radius', (ROW_R / zh) + 'px', 'important');
+      var shape = (horiz ? 'h' : 'v') + zh;
+      if (b.__fbcZh !== shape) {
+        b.__fbcZh = shape;
+        b.style.setProperty('flex-direction', horiz ? 'row' : 'column', 'important');
+        b.style.setProperty('width', (BW / zh) + 'px', 'important');
+        b.style.setProperty('height', (BH / zh) + 'px', 'important');
+        b.style.setProperty('border-radius', ((horiz ? ROW_W / 2 : ROW_R) / zh) + 'px', 'important');
         b.style.setProperty('padding', (ROW_PAD / zh) + 'px', 'important');
         b.style.setProperty('gap', (ROW_GAP / zh) + 'px', 'important');
         for (var ci = 0; ci < b.children.length; ci++) {
