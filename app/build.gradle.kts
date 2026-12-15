@@ -11,8 +11,8 @@ android {
         applicationId = "com.ahmed.fbclean5"
         minSdk = 29
         targetSdk = 34
-        versionCode = 63
-        versionName = "1.8.9"
+        versionCode = 64
+        versionName = "1.9.0"
     }
 
     // The signing key lives OUTSIDE the project, in private storage on the build machine, so every

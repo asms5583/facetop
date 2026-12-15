@@ -41,6 +41,7 @@ function el(label, kids) {
     get parentElement() { return e.__parent || null; },
     get textContent() { return e.__text; },
     querySelector(sel) { return e.__icon && sel === 'svg,img,[role="img"]' ? {} : null; },
+    getBoundingClientRect() { return e.__rect || { top: 100, left: 0, width: 60, height: 40 }; },
   };
   for (const c of e.children) c.__parent = e;
   return e;
@@ -60,6 +61,10 @@ function build(opts) {
     const like = mk(o.counts ? o.counts[0] : '1.4K');
     const cmt = mk(o.counts ? o.counts[1] : '1K');
     const shr = mk(o.counts ? o.counts[2] : '178');
+    const vv = !!o.vertical;
+    like.__rect = { top: 100, left: 10, width: 60, height: 40 };
+    cmt.__rect = { top: vv ? 160 : 100, left: vv ? 10 : 100, width: 60, height: 40 };
+    shr.__rect = { top: vv ? 220 : 100, left: vv ? 10 : 200, width: 60, height: 40 };
     const chips = el(null);
     chips.__icon = true;
     chips.__text = '';
@@ -77,6 +82,12 @@ function build(opts) {
   const like = mk(o.likeLabel || 'Like');
   const cmt = mk(o.cmtLabel || 'Comment');
   const shr = o.noShare ? null : mk(o.shrLabel || 'Share');
+  // One line by default, like his row: same top, lefts increasing. o.vertical stacks them, which is
+  // the reel rail and must not be centred.
+  const v = !!o.vertical;
+  like.__rect = { top: 100, left: 10, width: 60, height: 40 };
+  cmt.__rect = { top: v ? 160 : 100, left: v ? 10 : 100, width: 60, height: 40 };
+  if (shr) shr.__rect = { top: v ? 220 : 100, left: v ? 10 : 200, width: 60, height: 40 };
   const kids = [like, cmt];
   if (shr) kids.push(shr);
   if (o.pill) kids.push(el(o.pillLabel || 'Send message'));
@@ -198,6 +209,13 @@ function run(w, display) {
   const r = run(w);
   check('two count cells are not mistaken for the row', r.why.indexOf('missing') === 0, JSON.stringify(r));
   check('and nothing was written', !w.like.__props['margin-left']);
+}
+// A vertical stack - the reel rail - is not the row, however the counts look.
+{
+  const w = build({ shape: true, vertical: true });
+  const r = run(w);
+  check('a vertical stack is refused', r.why === 'notoneline', JSON.stringify(r));
+  check('and nothing is written on it', !w.like.__props['margin-left'] && !w.shr.__props['margin-right']);
 }
 // A row that is not a flex container is left alone, and says so.
 {

@@ -947,6 +947,15 @@
       rowWhy = 'missing' + (like ? '' : ':like') + (cmt ? '' : ':cmt') + (shr ? '' : ':shr');
       return;
     }
+    // The three must be one row: on one line, in a consistent left-to-right order. A vertical stack
+    // (the reel rail) or a half-matched pair from a comment row fails this, and a wrong centring is
+    // worse than none.
+    try {
+      var lr = like.getBoundingClientRect(), cr = cmt.getBoundingClientRect(), sr = shr.getBoundingClientRect();
+      var hi = Math.max(lr.top, cr.top, sr.top), lo = Math.min(lr.top, cr.top, sr.top);
+      var ordered = (lr.left < cr.left && cr.left < sr.left) || (lr.left > cr.left && cr.left > sr.left);
+      if (hi - lo > 8 || !ordered) { rowWhy = 'notoneline'; return; }
+    } catch (x) {}
     rowRule = rule;
     rowCounts = cellText(like) + '/' + cellText(cmt) + '/' + cellText(shr);
     // The row is the smallest ancestor of the three that holds all of them and is not the post.
@@ -988,6 +997,9 @@
   // Only the posts near the screen, and at most eight of them per pass: this runs on the same tick
   // as everything else and must not become the reason the feed stutters.
   function centerRows() {
+    // The three under a post exist on the feed. A reel page has a vertical rail instead, and centring
+    // anything there would move the page's own layout for no reason he asked for.
+    if (!fbcHomePath()) { try { if (!document.querySelector('[role="feed"]')) return; } catch (x) { return; } }
     var arts = document.querySelectorAll(SEL), n = 0;
     for (var i = 0; i < arts.length && n < 8; i++) {
       var a = arts[i];

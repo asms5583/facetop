@@ -278,6 +278,8 @@ class MainActivity : Activity() {
     private var surfaceBlackN = 0
     private var surfaceFixN = 0
     private var surfaceLayerN = 0
+    private var surfaceSkipN = 0
+    private var surfaceState = "-"
     private var resumeSurf = ""
 
     // The link shim: how often a destination was opened instead of the shim page, and how often the
@@ -365,6 +367,10 @@ class MainActivity : Activity() {
      */
     private fun checkSurface(round: Int) {
         if (isFinishing || isDestroyed || !resumed || customView != null) return
+        // Still loading is not the same as dead: nothing has been painted yet, and a pixel test cannot
+        // tell the difference. Say so in the report instead of recovering from a page that is coming.
+        if (loadingNow || loadN > finN) { surfaceSkipN++; surfaceState = "skip-load load=$loadN fin=$finN"; return }
+        surfaceState = "judged load=$loadN fin=$finN docAge=" + (if (lastFinishAt == 0L) -1L else android.os.SystemClock.elapsedRealtime() - lastFinishAt)
         val v = web
         if (v.width <= 0 || v.height <= 0) return
         val size = 24
@@ -1288,7 +1294,7 @@ class MainActivity : Activity() {
         val resumeBit = "url=$hereHost$herePath pause=$pauseHost resume=$resumeHost " +
             "resume[arm=$resumeArmN fire=$resumeFireN dead=$resumeDeadN reload=$resumeReloadN] " +
             "shim[open=$shimOpenN back=$shimBackN] " +
-            "surf[check=$surfaceCheckN black=$surfaceBlackN fix=$surfaceFixN layer=$surfaceLayerN " +
+            "surf[check=$surfaceCheckN black=$surfaceBlackN fix=$surfaceFixN layer=$surfaceLayerN skip=$surfaceSkipN st=$surfaceState " +
             "atResume:$resumeSurf now:att=${if (web.isAttachedToWindow) 1 else 0} vis=${web.visibility} " +
             "layer=${web.layerType} focus=${if (web.hasWindowFocus()) 1 else 0} " +
             "shown=${if (web.isShown) 1 else 0} winVis=${window.decorView.visibility}] "
@@ -1531,8 +1537,12 @@ class MainActivity : Activity() {
         if (awayMs in 1500L..(30 * 60 * 1000L)) {
             armResumeRestore()
             probeAlive()
-            // Give the window a moment to be drawn before judging it.
-            web.postDelayed({ checkSurface(0) }, 600)
+            // Give the window a moment to be drawn before judging it - but not on a cold return. A
+            // cold return is a fresh load: at 600 ms the page has usually painted nothing, and an
+            // unpainted page is indistinguishable from a dead surface to a pixel test. Judging it then
+            // fired both recoveries against a page that was only slow (his 1.8.9 report: back=cold,
+            // black=2, fix=1, layer=1).
+            if (returnMode != "cold") web.postDelayed({ checkSurface(0) }, 600)
         }
         // Coming back to the app is the moment a lost connection is most likely back. If the error
         // panel is up, try once - no permission needed, and no retry loop: the panel only returns if
