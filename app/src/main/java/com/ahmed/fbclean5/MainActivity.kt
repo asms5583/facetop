@@ -215,6 +215,14 @@ class MainActivity : Activity() {
     private var errPanel: LinearLayout? = null
     private lateinit var frame: android.widget.FrameLayout
     private var lastUrl: String? = null
+    // A cold return: Android killed the process while he was in another app, so there is no page to
+    // keep. The page he was reading is loaded again instead of the feed - coming back to the feed from
+    // a reel or a profile is the "I lost my place" he keeps describing. If that URL does not commit or
+    // it errors, the feed is loaded once, silently, with no error panel in between.
+    private var coldMode = "-"
+    private var coldTries = 0
+    private var launchId = "?"
+    private val coldTimer = Runnable { coldFallback() }
     /**
      * host + path of the current document, kept on the UI thread so `shouldInterceptRequest` can
      * compare against it. That callback runs on an interception thread, where touching the WebView at
@@ -610,6 +618,7 @@ class MainActivity : Activity() {
                             MenuAction.SETTINGS -> showSettings()
                             MenuAction.RELOAD -> { reloadMenuN++; atNav = snap(); web.reload() }
                             MenuAction.REPORT -> copyReport()
+                            MenuAction.SHARE_LOG -> shareLog()
                         }
                     }.show()
             }
@@ -626,12 +635,16 @@ class MainActivity : Activity() {
         setContentView(root)
 
         CookieManager.getInstance().setAcceptCookie(true)
+        launchId = Integer.toHexString((System.currentTimeMillis() and 0xFFFFF).toInt())
+        Log.event(this, "start id=" + launchId + " vc=" + runCatching { packageManager.getPackageInfo(packageName, 0).versionCode }.getOrDefault(0))
 
 
         // Coming back from another app (for example after sharing to WhatsApp) must not restart on
         // the feed. When Android has to recreate the activity it keeps the saved state, so restore
         // the page and its history instead of loading the home page again.
         restoreAnchor = savedAnchors()
+        coldMode = "-"
+        Log.event(this, "resume id=" + launchId + " url=" + (web.url ?: "?"))
         val bgAt = sp.getLong("bgAt", 0L)
         val away = if (bgAt > 0) System.currentTimeMillis() - bgAt else Long.MAX_VALUE
         if (savedInstanceState != null && savedInstanceState.containsKey("fbcUrl")) {
@@ -642,12 +655,28 @@ class MainActivity : Activity() {
             web.restoreState(savedInstanceState)
             if (web.url == null) web.loadUrl(savedInstanceState.getString("fbcUrl") ?: Cfg.HOME)
         } else if (bgAt > 0 && away < 10 * 60 * 1000) {
-            // He was in another app and the process did not survive: there is no page to keep, so
-            // it loads again, but the saved post still brings him back to where he was.
+            // He was in another app and the process did not survive: there is no page to keep. The page
+            // he was reading is loaded again rather than the feed, and the saved post still brings him
+            // back to his place inside it.
             returnMode = "cold"
             restorePending = restoreAnchor.isNotEmpty()
-            homeN++
-            web.loadUrl(Cfg.HOME)
+            val saved = sp.getString("lastUrl", null)
+            val target = if (saved != null && Cfg.isFacebook(saved) && !Shim.isShim(saved)) saved else null
+            if (target != null) {
+                coldMode = "same"
+                coldTries = 0
+                Log.event(this, "cold-same id=" + launchId + " url=" + target)
+                // Twelve seconds, not five: a cold Facebook load on mobile data can take longer than a
+                // warm one, and falling back to the feed while his page was still coming would lose
+                // exactly the place this change exists to keep.
+                try { web.postDelayed(coldTimer, 12000) } catch (_: Exception) {}
+                web.loadUrl(target)
+            } else {
+                coldMode = "home-ok"
+                homeN++
+                Log.event(this, "cold-home id=" + launchId)
+                web.loadUrl(Cfg.HOME)
+            }
         } else {
             homeN++
             web.loadUrl(Cfg.HOME)
@@ -806,6 +835,7 @@ class MainActivity : Activity() {
                 // -3 is an aborted load (a redirect or the user moving on), not a failure.
                 // Only the errors that mean Facebook cannot be reached. A failed redirect during
                 // Facebook's own start used to put the panel over a page that was about to load.
+                if (request.isForMainFrame && coldMode == "same") { coldFallback(); return }
                 if (request.isForMainFrame && Errs.isConnectionError(error.errorCode)) showError()
             }
 
@@ -842,6 +872,9 @@ class MainActivity : Activity() {
             override fun onPageCommitVisible(view: WebView, url: String?) {
                 commitN++
                 hideCurtain()
+                // The remembered page has committed: it came back, so the fallback is not needed even
+                // if the document finishes slowly.
+                if (coldMode == "same") { coldMode = "same-ok"; try { web.removeCallbacks(coldTimer) } catch (_: Exception) {} }
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -849,7 +882,13 @@ class MainActivity : Activity() {
                 hideCurtain()
                 loadingNow = false
                 lastFinishAt = android.os.SystemClock.elapsedRealtime()
-                if (url != null) { lastUrl = url; pageKey = keyOf(url) }
+                if (url != null) { lastUrl = url; pageKey = keyOf(url); rememberUrl(url) }
+                // A cold return that reached a finished page is a success.
+                if (coldMode == "same") {
+                    coldMode = "same-ok"
+                    Log.event(this@MainActivity, "cold-ok id=" + launchId + " url=" + (url ?: "?"))
+                    try { web.removeCallbacks(coldTimer) } catch (_: Exception) {}
+                }
                 // The whole page layer belongs to Facebook. On any other page it is a set of rules
                 // written for a markup that is not there: its hiding rules match the same words and
                 // the same links on Instagram and take the post being read off the screen, and its
@@ -1008,9 +1047,34 @@ class MainActivity : Activity() {
     private val reqN = AtomicInteger(0)
     private val otherHosts = Collections.synchronizedSet(LinkedHashSet<String>())
 
+    /** The page he was on, remembered across a process death. Only Facebook pages, never a link shim. */
+    private fun rememberUrl(url: String) {
+        try {
+            if (!Cfg.isFacebook(url) || Shim.isShim(url)) return
+            if (url.length > 600) return
+            sp.edit().putString("lastUrl", url).apply()
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * The remembered page did not come back - it timed out or the main frame errored. Load the feed
+     * once, with no error panel in between, and never try the same URL again in this return.
+     */
+    private fun coldFallback() {
+        if (coldMode != "same") return
+        coldMode = "same-fail->home"
+        Log.event(this, "cold-fail-home id=" + launchId)
+        if (coldTries >= 1) return
+        coldTries++
+        try { web.removeCallbacks(coldTimer) } catch (_: Exception) {}
+        homeN++
+        try { web.loadUrl(Cfg.HOME) } catch (_: Exception) {}
+    }
+
     private fun rebuildWeb(url: String) {
         if (isFinishing || isDestroyed) return
         rendN++
+        Log.event(this, "renderer-gone id=" + launchId + " url=" + (web.url ?: "?"))
         // The page's process died, so the page comes back fresh: remember the post that was on
         // screen and put the reader back on it instead of the top of the feed.
         returnMode = "renderer"
@@ -1278,6 +1342,27 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** Hand him the app's own log file, so a kill that left nothing in the report can still be read. */
+    private fun shareLog() {
+        try {
+            val f = Log.file(this)
+            if (!f.exists() || f.length() == 0L) {
+                Toast.makeText(this, "مفيش سجل لسه", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".log", f)
+            val i = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "FaceTop log")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(i, "مشاركة السجل"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "مش هينفع أشارك السجل", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun copyReport() {
         val others = synchronized(otherHosts) { otherHosts.toList().sorted() }
         val hostBit = "hosts=${others.size}[" + others.take(5).joinToString(",") + "] reqs=${reqN.get()} " +
@@ -1306,7 +1391,7 @@ class MainActivity : Activity() {
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
-            "restore=$restoreState blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] " +
+            "restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] " +
             "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify}] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
@@ -1584,6 +1669,7 @@ class MainActivity : Activity() {
         captureCurtain()
         bgN++
         pauseHost = hostOf(web.url)
+        Log.event(this, "pause id=" + launchId + " url=" + (web.url ?: "?"))
         // WebView.onPause is best effort and does not pause JavaScript.
         try { web.onPause() } catch (_: Exception) {}
         // How long he was away, so the report says whether the screen was rebuilt or the process died.
