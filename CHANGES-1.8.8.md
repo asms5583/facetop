@@ -146,3 +146,10 @@ never in the feed.
 - **The feed gets no strip at all.** The feed veto was already absolute; on the home page the strip now
   also needs a fixed layer over the page that takes at least 80% of the width and 45% of the height -
   the overlay player - so a feed card in a fixed wrapper cannot qualify.
+
+## The ⋯ button
+
+«ابعده» - lifted off the comment bar. It was 14 dp from the bottom edge, inside Facebook's comment
+composer row, which is why it was in the way. It is now 120 dp up: the composer is about 56 dp and the
+like/comment/share row above it about 48 dp, so 120 dp clears both and still reads as a separate control
+in the same bottom-left corner. Same size (44 dp), same menu, same actions.

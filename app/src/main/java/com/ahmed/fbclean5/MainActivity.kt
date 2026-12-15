@@ -595,7 +595,13 @@ class MainActivity : Activity() {
             }
         }
         val lp = android.widget.FrameLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt(), android.view.Gravity.BOTTOM or android.view.Gravity.START)
-        lp.setMargins((8 * d).toInt(), 0, 0, (14 * d).toInt())
+        // «ابعده» - lift it clear of the bar, not perched on it. The bottom of a feed post carries two
+        // rows: Facebook's comment composer (about 56 dp) and the like/comment/share row above it
+        // (about 48 dp). 120 dp clears both with a gap of its own, which is what makes the button read
+        // as separate rather than as part of the bar, and it keeps the same corner at the same size.
+        // 14 dp was inside the composer row, which is where he was pressing it by accident.
+        val menuLiftDp = 120
+        lp.setMargins((8 * d).toInt(), 0, 0, (menuLiftDp * d).toInt())
         frame.addView(fab, lp)
         setContentView(root)
 
