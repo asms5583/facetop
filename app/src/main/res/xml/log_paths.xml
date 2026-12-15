@@ -2,4 +2,6 @@
 <!-- The app's own log file, shared only when he asks for it from the menu. -->
 <paths>
     <files-path name="log" path="." />
+    <!-- The collected comments, written only when he exports them. -->
+    <cache-path name="cache" path="." />
 </paths>

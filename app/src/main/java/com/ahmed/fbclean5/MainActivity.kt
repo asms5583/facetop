@@ -222,6 +222,7 @@ class MainActivity : Activity() {
     private var coldMode = "-"
     private var coldTries = 0
     private var launchId = "?"
+    private var lastCollect = "none"
     private val coldTimer = Runnable { coldFallback() }
     /**
      * host + path of the current document, kept on the UI thread so `shouldInterceptRequest` can
@@ -542,6 +543,16 @@ class MainActivity : Activity() {
          * menu button is anchored above it instead of at a fixed height: 120 dp is right on the feed,
          * where Facebook's comment composer sits there, and wrong on a reel page, where nothing does.
          */
+        /**
+         * The comment collector's result, as JSON. It arrives only after he taps the menu entry; the
+         * page side reads what is rendered and nothing else.
+         */
+        @JavascriptInterface
+        fun collect(json: String) {
+            if (json.length > 400_000) return
+            runOnUiThread { try { showCollect(json) } catch (_: Exception) {} }
+        }
+
         @JavascriptInterface
         fun chrome(h: Int) {
             if (h < 0 || h > 400) return
@@ -619,6 +630,7 @@ class MainActivity : Activity() {
                             MenuAction.RELOAD -> { reloadMenuN++; atNav = snap(); web.reload() }
                             MenuAction.REPORT -> copyReport()
                             MenuAction.SHARE_LOG -> shareLog()
+                            MenuAction.COLLECT -> collectComments()
                         }
                     }.show()
             }
@@ -1342,6 +1354,91 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** Collect the comments of the post he is looking at. Reads the page; writes nothing to Facebook. */
+    private fun collectComments() {
+        try {
+            web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(4) : 'nojs')") { r ->
+                if (r != null && r.contains("nojs")) {
+                    Toast.makeText(this, "الصفحة لسه ما اتحملتش", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "مش هينفع أجمع دلوقتي", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** What came back: a summary, the prices with their comment, and an export. */
+    private fun showCollect(json: String) {
+        val o = org.json.JSONObject(json)
+        if (o.has("error")) {
+            Toast.makeText(this, "افتح بوست الأول وبعدين دوّر على التعليقات", Toast.LENGTH_LONG).show()
+            return
+        }
+        val n = o.optInt("n", 0)
+        val clicks = o.optInt("clicks", 0)
+        val prices = o.optJSONArray("prices") ?: org.json.JSONArray()
+        lastCollect = "n=" + n + " clicks=" + clicks + " prices=" + prices.length()
+        Log.event(this, "collect id=" + launchId + " " + lastCollect)
+        if (n == 0) {
+            AlertDialog.Builder(this)
+                .setTitle("مفيش تعليقات")
+                .setMessage("مفيش تعليقات محمّلة على البوست ده. افتح التعليقات الأول وبعدين جرّب تاني.")
+                .setPositiveButton("تمام", null)
+                .show()
+            return
+        }
+        val sb = StringBuilder()
+        sb.append("تعليقات: ").append(n)
+        if (clicks > 0) sb.append(" (وسّعت التعليقات ").append(clicks).append(" مرة)")
+        sb.append("\nأسعار: ").append(prices.length()).append("\n\n")
+        for (i in 0 until Math.min(prices.length(), 12)) {
+            val p = prices.optJSONObject(i) ?: continue
+            sb.append("• ").append(p.optString("v")).append(" جنيه")
+            val u = p.optString("u"); if (u.isNotEmpty()) sb.append(" / ").append(u)
+            val r = p.optString("r"); if (r.isNotEmpty()) sb.append(" — ").append(r)
+            val a = p.optString("a"); if (a.isNotEmpty()) sb.append(" — ").append(a)
+            sb.append("\n")
+        }
+        if (prices.length() > 12) sb.append("…و").append(prices.length() - 12).append(" سعر كمان في التصدير\n")
+        AlertDialog.Builder(this)
+            .setTitle("تعليقات البوست")
+            .setMessage(sb.toString())
+            .setPositiveButton("تصدير CSV") { _, _ -> exportCollect(o) }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    /** A CSV Excel opens without arguing: UTF-8 with a BOM, prices first, the comment beside them. */
+    private fun exportCollect(o: org.json.JSONObject) {
+        try {
+            val f = java.io.File(cacheDir, "facetop-comments.csv")
+            val prices = o.optJSONArray("prices") ?: org.json.JSONArray()
+            f.outputStream().bufferedWriter(Charsets.UTF_8).use { w ->
+                w.write("\uFEFF")
+                w.write("السعر,الوحدة,المنطقة,صاحب التعليق,التعليق\n")
+                for (i in 0 until prices.length()) {
+                    val p = prices.optJSONObject(i) ?: continue
+                    w.write(csv(p.optString("v")) + "," + csv(p.optString("u")) + "," + csv(p.optString("r")) +
+                        "," + csv(p.optString("a")) + "," + csv(p.optString("src")) + "\n")
+                }
+            }
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".log", f)
+            val i = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(i, "ابعت ملف التعليقات"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "مش هينفع أصدّر الملف", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun csv(s: String?): String {
+        val v = (s ?: "").replace("\"", "\"\"").replace("\n", " ")
+        return "\"" + v + "\""
+    }
+
     /** Hand him the app's own log file, so a kill that left nothing in the report can still be read. */
     private fun shareLog() {
         try {
@@ -1391,7 +1488,7 @@ class MainActivity : Activity() {
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
-            "restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] " +
+            "restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] " +
             "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify}] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +

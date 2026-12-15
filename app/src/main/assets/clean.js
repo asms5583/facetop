@@ -1074,6 +1074,135 @@
     if (t0) tickMs = Math.round(((performance.now ? performance.now() : 0) - t0) * 10) / 10;
   }, 800);
 
+  // ---------- comment collector (runs only when he taps the menu entry) ----------
+  // Reads what is already on screen on the post he has open. It never signs in, never writes to
+  // Facebook, and never navigates: the only thing it clicks is Facebook's own «عرض المزيد من
+  // التعليقات» control, a bounded number of times, on his tap.
+  var CCLICK = 0, CDONE = 0;
+  function cText(el) {
+    var t = '';
+    try { t = (el.innerText || el.textContent || '').trim(); } catch (x) {}
+    return t.replace(/\s+/g, ' ');
+  }
+  // The post on screen: the article nearest the middle of the viewport, never a comment inside one.
+  function cPost() {
+    var arts = document.querySelectorAll('[role="article"]'), best = null, bd = 1e9;
+    for (var i = 0; i < arts.length; i++) {
+      var a = arts[i];
+      try { if (a.parentElement && a.parentElement.closest('[role="article"]')) continue; } catch (x) {}
+      var r = a.getBoundingClientRect();
+      if (r.height < 80 || r.bottom < 0 || r.top > innerHeight) continue;
+      var d = Math.abs((r.top + r.bottom) / 2 - innerHeight / 2);
+      if (d < bd) { bd = d; best = a; }
+    }
+    return best;
+  }
+  function cComments(art) {
+    var out = [], seen = {};
+    var cs = art.querySelectorAll('[role="article"]');
+    for (var i = 0; i < cs.length && out.length < 400; i++) {
+      var c = cs[i];
+      var label = '';
+      try { label = c.getAttribute('aria-label') || ''; } catch (x) {}
+      if (!/comment by|تعليق من|تعليق بواسطة/i.test(label)) continue;
+      var author = label.replace(/^comment by\s*/i, '').replace(/^(تعليق من|تعليق بواسطة)\s*/i, '').trim();
+      var body = '';
+      try {
+        var ps = c.querySelectorAll('div[dir="auto"], span[dir="auto"]');
+        for (var j = 0; j < ps.length; j++) {
+          var t = cText(ps[j]);
+          if (t.length > body.length) body = t;
+        }
+      } catch (x) {}
+      if (!body) body = cText(c).slice(0, 400);
+      var time = '';
+      try {
+        var ls = c.querySelectorAll('a[role="link"], a[href*="comment"]');
+        for (var k = 0; k < ls.length; k++) {
+          var lt = cText(ls[k]);
+          if (lt && lt.length <= 24) { time = lt; break; }
+        }
+      } catch (x) {}
+      var key = author + '|' + body.slice(0, 60);
+      if (seen[key]) continue;
+      seen[key] = 1;
+      out.push({ a: author.slice(0, 60), t: body.slice(0, 600), w: time });
+    }
+    return out;
+  }
+  var GOV = ['القاهرة','الجيزة','القليوبية','الشرقية','المنوفية','الدقهلية','الغربية','البحيرة','الإسكندرية','اسكندرية','كفر الشيخ','دمياط','بورسعيد','الإسماعيلية','السويس','شمال سيناء','جنوب سيناء','الفيوم','بني سويف','المنيا','أسيوط','سوهاج','قنا','الأقصر','أسوان','البحر الأحمر','الوادي الجديد','مطروح','بنها','شبرا','طنطا','الزقازيق','المنصورة','دمنهور','شبين','قويسنا','أشمون','الباجور','منوف','السادات','الخانكة','قليوب','طوخ','كفر شكر','بلبيس','أبو حماد','الزوامل','ميت غمر','تمي الأمديد','دكرنس','طلخا','المحلة','كفر الزيات','بسيون','سمنود','إيتاي البارود','دمنهور','كفر الدوار','أبو المطامير','الرحمانية','المراغة','طهطا','جرجا','البلينا','أخميم','دشنا','فرشوط','أبنود','قفط','إسنا','أرمنت','إدفو','كوم أمبو','نصر النوبة','دراو','الردسية','الشيخ زايد','6 أكتوبر','مدينة نصر','المعادي','حلوان','شبرا الخيمة','عين شمس','المرج','شبرا','الزمالك','المهندسين','الدقي','الهرم','فيصل','إمبابة','بولاق','السيدة زينب','مصر القديمة','حدائق القبة','العباسية','التحرير','وسط البلد'];
+  function cPrices(list) {
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i].t;
+      var re = /(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:جنيه|ج\.م|ج|EGP|pound|Pound)/g, m;
+      while ((m = re.exec(t)) !== null && out.length < 400) {
+        var num = parseFloat(String(m[1]).replace(',', '.'));
+        if (!(num >= 3 && num <= 2000)) continue;
+        var unit = '';
+        if (/كيلو\s*و\s*نص|كيلو ونص|نص كيلو/.test(t)) unit = 'كيلو ونص';
+        else if (/كيلو|كجم|kg/i.test(t)) unit = 'كيلو';
+        else if (/لتر|لترا|liter|litre/i.test(t)) unit = 'لتر';
+        var region = '';
+        for (var g = 0; g < GOV.length; g++) if (t.indexOf(GOV[g]) >= 0) { region = GOV[g]; break; }
+        if (!region) {
+          var rm = /(?:في|من|بـ|ب)\s+([\u0600-\u06FF]{3,15})/.exec(t);
+          if (rm) region = rm[1];
+        }
+        out.push({ v: num, u: unit, r: region, a: list[i].a, src: t.slice(0, 200) });
+      }
+    }
+    return out;
+  }
+  function cMore() {
+    var bs = document.querySelectorAll('[role="button"], div[role="button"], span[role="button"]');
+    for (var i = 0; i < bs.length && i < 400; i++) {
+      var t = cText(bs[i]);
+      if (t.length > 40) continue;
+      if (/عرض المزيد من التعليقات|المزيد من التعليقات|view more comments|see more comments|عرض التعليقات السابقة|view previous comments|عرض المزيد من الردود|view more replies/i.test(t)) {
+        try { bs[i].click(); return t.slice(0, 30); } catch (x) {}
+      }
+    }
+    return '';
+  }
+  function cReport(obj) {
+    CCLICK = obj.n || 0;
+    try { if (window.FBC && FBC.collect) FBC.collect(JSON.stringify(obj)); } catch (x) {}
+  }
+  window.__fbcCollect = function (maxClicks) {
+    if (CDONE) return 'busy';
+    CDONE = 1;
+    var clicks = Math.max(0, Math.min(8, +maxClicks || 0));
+    var art = cPost();
+    if (!art) { CDONE = 0; cReport({ error: 'nopost' }); return 'nopost'; }
+    var n = 0, last = -1;
+    function step() {
+      var now = cComments(art).length;
+      if (n >= clicks || now === last) { finish(now); return; }
+      last = now;
+      var what = cMore();
+      n++;
+      if (!what) { finish(now); return; }
+      setTimeout(step, 1200);
+    }
+    function finish(count) {
+      var list = cComments(art);
+      var post = '';
+      try {
+        var ps = art.querySelectorAll('div[dir="auto"]');
+        for (var i = 0; i < ps.length && i < 12; i++) {
+          var t = cText(ps[i]);
+          if (t.length > post.length && t.length > 20) post = t;
+        }
+      } catch (x) {}
+      var pr = cPrices(list);
+      CDONE = 0;
+      cReport({ post: post.slice(0, 300), n: list.length, clicks: n, comments: list, prices: pr });
+    }
+    step();
+    return 'go';
+  };
+
   // ---------- what the page itself does, counted for the report ----------
   // Nothing is blocked and nothing is changed: each of these is a counter on the native side. A
   // navigation the page starts is a different fault from a document Chrome restores, and whether the
