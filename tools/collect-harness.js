@@ -13,7 +13,16 @@ function check(name, ok, detail) {
   results.push(ok);
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' :: ' + detail : ''));
 }
-const f = new Function('document', block + '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk };')({ querySelectorAll: () => [], querySelector: () => null });
+function mk(arts, hasMain, path) {
+  const doc = {
+    querySelectorAll: (sel) => (sel === '[role="article"]' ? arts : []),
+    querySelector: (sel) => (sel === '[role="main"]' && hasMain ? { id: 'main' } : null),
+  };
+  const loc = { pathname: path, search: '' };
+  return new Function('document', 'location', block +
+    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope };')(doc, loc);
+}
+const f = mk([], false, '/');
 const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
 
 // A plain kilo price with a region.
@@ -72,6 +81,22 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
   check('a price is not a time', !f.cLooksTime('40 جنيه'));
   check('a person name is a name', f.cNameOk('Ramdan Mo') && f.cNameOk('Ghorab.ws - غراب'));
   check('a control label is not a name', !f.cNameOk('Reply') && !f.cNameOk('عرض المزيد') && !f.cNameOk('3w'));
+}
+// The scope rule: a thread only when it can be established. A feed with several posts must stop.
+{
+  const art = () => ({ parentElement: null, getBoundingClientRect: () => ({ top: 0, bottom: 400, height: 400 }) });
+  const one = mk([art()], true, '/');
+  const sc1 = one.cScope();
+  check('one post on the page is the thread', sc1.how === 'article1' && !sc1.error, JSON.stringify(sc1.how || sc1.error));
+  const many = mk([art(), art(), art()], true, '/');
+  const sc2 = many.cScope();
+  check('a feed with several posts refuses', sc2.error === 'multi', JSON.stringify(sc2.error));
+  const single = mk([art(), art()], true, '/permalink/12345/');
+  const sc3 = single.cScope();
+  check('several blocks on a single-post URL use the page', sc3.how === 'page-single' && !sc3.error, JSON.stringify(sc3.how || sc3.error));
+  const none = mk([], true, '/');
+  const sc4 = none.cScope();
+  check('no post and no post URL refuses', sc4.error === 'nopost', JSON.stringify(sc4.error));
 }
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');

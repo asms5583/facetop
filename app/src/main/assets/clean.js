@@ -1096,22 +1096,28 @@
     t = (t || '').trim();
     return t.length >= 2 && t.length <= 40 && !C_BAD.test(t) && !cLooksTime(t) && /[\u0600-\u06FFa-zA-Z]/.test(t);
   }
-  // The scope: the post on screen if there is one, otherwise the whole page - his post page may carry
-  // no [role="article"] at all, and that alone used to mean "no post".
+  // The thread he is on, and nothing else. On a feed or a page with several posts there is no single
+  // thread, and sweeping every comment on the screen would mix prices from unrelated posts into one
+  // CSV without saying so - worse than returning nothing. So: one post article, or a single-post URL;
+  // anything else stops here.
+  var C_POSTPATH = /\/(posts|permalink|photo|videos|reel|watch|story\.php|photo\.php|video\.php)/i;
   function cScope() {
-    var arts = document.querySelectorAll('[role="article"]'), best = null, bd = 1e9;
+    var arts = document.querySelectorAll('[role="article"]'), tops = [];
     for (var i = 0; i < arts.length; i++) {
       var a = arts[i];
       try { if (a.parentElement && a.parentElement.closest('[role="article"]')) continue; } catch (x) {}
-      var r = a.getBoundingClientRect();
-      if (r.height < 80 || r.bottom < 0 || r.top > innerHeight) continue;
-      var d = Math.abs((r.top + r.bottom) / 2 - innerHeight / 2);
-      if (d < bd) { bd = d; best = a; }
+      tops.push(a);
     }
-    if (best) return { el: best, how: 'article' };
+    if (tops.length === 1) return { el: tops[0], how: 'article1' };
+    // Several posts on screen. Only a single-post URL makes the page itself the thread.
+    var single = false;
+    try { single = C_POSTPATH.test(location.pathname) || /[?&]story_fbid=/.test(location.search); } catch (x) {}
+    if (tops.length > 1 && !single) return { error: 'multi', n: tops.length };
     var main = null;
     try { main = document.querySelector('[role="main"]'); } catch (x) {}
-    return { el: main || document.body || document.documentElement, how: 'page' };
+    if (!main) return { error: 'nopost' };
+    if (tops.length === 0 && !single) return { error: 'nopost' };
+    return { el: main, how: 'page-single' };
   }
   function cExtract(el) {
     var author = '', time = '', body = '';
@@ -1233,7 +1239,7 @@
           attrs.push(n + '=' + v);
         }
       } catch (x) {}
-      out.push(tag + '[' + attrs.join(' ') + '] kids=' + (d.children ? d.children.length : 0) + ' len=' + txt.length);
+      out.push(tag + '[' + attrs.join(' ') + '] kids=' + (d.children ? d.children.length : 0));
     }
     return out;
   }
@@ -1294,6 +1300,7 @@
     CDONE = 1;
     var clicks = Math.max(0, Math.min(8, +maxClicks || 0));
     var sc = cScope();
+    if (sc.error) { CDONE = 0; cReport({ error: sc.error, tops: sc.n || 0 }); return sc.error; }
     var scope = sc.el;
     if (!scope) { CDONE = 0; cReport({ error: 'nopost' }); return 'nopost'; }
     var n = 0, last = -1, how = '', counts = '';

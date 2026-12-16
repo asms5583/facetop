@@ -1371,7 +1371,18 @@ class MainActivity : Activity() {
     private fun showCollect(json: String) {
         val o = org.json.JSONObject(json)
         if (o.has("error")) {
-            Toast.makeText(this, "افتح بوست الأول وبعدين دوّر على التعليقات", Toast.LENGTH_LONG).show()
+            val e = o.optString("error", "")
+            val msg = when (e) {
+                "multi" -> "انت على صفحة فيها " + o.optInt("tops", 0) + " بوست. افتح البوست نفسه الأول، وبعدين اجمع التعليقات."
+                else -> "مش لاقي بوست مفتوح. افتح البوست نفسه الأول، وبعدين اجمع التعليقات."
+            }
+            Log.event(this, "collect-refused id=" + launchId + " why=" + e)
+            lastCollect = "refused:" + e
+            AlertDialog.Builder(this)
+                .setTitle("مش هجمع")
+                .setMessage(msg)
+                .setPositiveButton("تمام", null)
+                .show()
             return
         }
         val n = o.optInt("n", 0)
