@@ -65,6 +65,10 @@ class MainActivity : Activity() {
         @Volatile private var reloadPanelN = 0
         @Volatile private var reloadResumeN = 0
         @Volatile private var reloadSettingsN = 0
+        /** The settings button «تحديث الفيد الآن»: a reload he asked for, not one that happened to him. */
+        @Volatile private var reloadNowN = 0
+        /** Times the app asked the page to pull in new posts on return from another app. */
+        @Volatile private var autoRefreshN = 0
         /** Page dialogs the WebView showed (a beforeunload guard is one). */
         @Volatile private var dialogN = 0
         @Volatile private var dialogKind = "-"
@@ -1250,6 +1254,10 @@ class MainActivity : Activity() {
         val dark = cb("وضع ليلي", "dark", false)
         val fit = cb("مشغل الريلز على مقاس الشاشة", "fit", true)
         val noreload = cb("احتفظ بمكاني: ما تحدّثش الفيد لما أرجع", "noreload", true)
+        // The auto refresh, as he chose it: one switch for both triggers - once a day, and once when
+        // he comes back after a long absence. It is never a reload: it clicks Facebook's own "new
+        // posts" control, so every post already loaded stays where it is and so does his place.
+        val auto = cb("تحديث تلقائي: مرة كل يوم + لما أرجع بعد غياب طويل", "auto", true)
 
         fun slider(title: String, min: Int, max: Int, cur: Int): SeekBar {
             val tv = TextView(this).apply { text = "$title: $cur%"; setPadding(0, 24, 0, 0) }
@@ -1272,7 +1280,22 @@ class MainActivity : Activity() {
         }
         box.addView(words)
 
-        AlertDialog.Builder(this)
+        // «الريفريش اليدوي يفضل موجود في الإعدادات» (2026-12-18): the automatic one is quiet and only
+        // acts at the top of the feed, so the way to fetch a whole new feed on demand stays one tap
+        // away, here as well as in the menu.
+        var dlg: AlertDialog? = null
+        val refreshNow = Button(this).apply {
+            setText("تحديث الفيد الآن")
+            setOnClickListener {
+                dlg?.dismiss()
+                reloadNowN++
+                atNav = snap()
+                web.reload()
+            }
+        }
+        box.addView(refreshNow)
+
+        dlg = AlertDialog.Builder(this)
             .setTitle("الإعدادات")
             .setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton("إلغاء", null)
@@ -1283,6 +1306,7 @@ class MainActivity : Activity() {
                     .putBoolean("stories", stories.isChecked).putBoolean("bold", bold.isChecked)
                     .putBoolean("dark", dark.isChecked).putBoolean("fit", fit.isChecked)
                     .putBoolean("noreload", noreload.isChecked)
+                    .putBoolean("auto", auto.isChecked)
                     .putInt("pz", pz.progress + 50).putInt("text", text.progress + 50).putInt("rtext", rtext.progress + 50)
                     .putString("words", words.text.toString())
                     .apply()
@@ -1294,7 +1318,8 @@ class MainActivity : Activity() {
                 atNav = snap()
                 web.reload()
             }
-            .show()
+            .create()
+        dlg.show()
     }
 
     // ---------- UI helpers ----------
@@ -1565,7 +1590,7 @@ class MainActivity : Activity() {
             "shown=${if (web.isShown) 1 else 0} winVis=${window.decorView.visibility}] "
         val base = "FaceTop report ${info.versionName} (vc${info.longVersionCode}): $resumeBit back=$returnMode " +
             "life[create=$createN rend=$rendN bg=$bgN fsGone=$fullscreenLossN load=$loadN fin=$finN commit=$commitN docs=$docSeenN docAge=${docAge}ms " +
-            "reloads[m$reloadMenuN,p$reloadPanelN,r$reloadResumeN,s$reloadSettingsN] home=$homeN " +
+            "reloads[m$reloadMenuN,p$reloadPanelN,r$reloadResumeN,s$reloadSettingsN,n$reloadNowN] auto=$autoRefreshN home=$homeN " +
             "panel=$panelAtResume dialog=$dialogN/$dialogKind] " +
             "docreq[req=$docReqN same=$sameReqN cls=$reqClass m=$reqMethod g=$reqGesture r=$reqRedirect cache=$docReqCache httpErr=$httpErrN trim=$trimLevel/$trimN open=$open since=${since}ms reqsSince=$reqsSince stall=$stall] " +
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
@@ -1811,6 +1836,23 @@ class MainActivity : Activity() {
         // Back from another app, not a permission dialog flicker: arm the one resume restore.
         val bgAtMs = sp.getLong("bgAt", 0L)
         val awayMs = if (bgAtMs > 0) System.currentTimeMillis() - bgAtMs else 0L
+        // Auto refresh, softly: he asked for the feed to update by itself and for the posts to stay
+        // («يفضلوا فى الكاش»), and earlier for it not to jump back to the top of the feed. Both hold
+        // because the page is never reloaded - clean.js clicks Facebook's own "new posts" control, and
+        // only on the feed, only at the top of it, at most once every five minutes. Ten minutes away
+        // is the floor: coming back from a quick look at WhatsApp is not a reason to fetch anything.
+        if (!loadingNow && Cfg.isFacebook(web.url)) {
+            // One refresh a day, and one light one on a long return: one switch, one mechanism.
+            val on = sp.getBoolean("auto", true)
+            val day = System.currentTimeMillis() / 86400000L
+            val daily = on && sp.getLong("autoDay", 0L) != day
+            val back = on && awayMs >= 10 * 60 * 1000L
+            if (daily || back) {
+                if (daily) sp.edit().putLong("autoDay", day).apply()
+                autoRefreshN++
+                try { web.evaluateJavascript("window.__fbcSoftRefresh&&window.__fbcSoftRefresh()", null) } catch (_: Exception) {}
+            }
+        }
         if (awayMs in 1500L..(30 * 60 * 1000L)) {
             armResumeRestore()
             probeAlive()

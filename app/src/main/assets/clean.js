@@ -1525,6 +1525,76 @@
     return { on: C.noreload !== false, blocked: visBlocked, hidden: pageHidden(), state: st };
   };
 
+  // ---------- auto refresh, softly ----------
+  // «اعمل اوتو ريفريش اتوماتيك ويفضلوا فى الكاش» (2026-12-18), and the rule it has to live with, from
+  // before: «ميرجعش لأول الفيد». A reload is the only way to make Facebook fetch a whole new feed, and
+  // a reload is also what throws the posts away - the DOM is the cache. So the refresh is Facebook's
+  // own "new posts" control: it inserts what arrived above the feed and leaves every post already
+  // loaded exactly where it is. Nothing is dropped, nothing is fetched twice, and the place he was
+  // reading stays.
+  //
+  // It runs only where it cannot cost him anything: on the feed, at the top of it (clicking the control
+  // from deep in the feed is the one case that moves him), and not more than once every five minutes.
+  // Kotlin calls it on return from another app, because with noreload on the page is never told it was
+  // away - the visibility events are stopped before the page sees them.
+  var autoAt = 0, autoLast = 'none', autoTries = 0;
+  function atFeedTop() {
+    try { return (window.scrollY || document.documentElement.scrollTop || 0) <= 200; } catch (x) { return false; }
+  }
+  // Facebook's "new posts" control, found by its own words. The label is the element's whole text: a
+  // post that talks about new posts is not one.
+  var PILL = /^(new posts|see new posts|show new posts|منشورات جديدة|منشورات جديده|عرض المنشورات الجديدة|مشاهدة المنشورات الجديدة)$/i;
+  function findPill() {
+    var host = null;
+    try { host = document.querySelector('[role="feed"]') || document.body; } catch (x) {}
+    if (!host) return null;
+    var all;
+    try { all = host.querySelectorAll('[role="button"],a,div[tabindex]'); } catch (x) { return null; }
+    for (var i = 0; i < all.length && i < 400; i++) {
+      var e = all[i], t = '';
+      try { t = (e.innerText || e.textContent || '').trim().replace(/\s+/g, ' '); } catch (x) {}
+      if (!t || t.length > 40) continue;
+      if (!PILL.test(t)) continue;
+      var r = null;
+      try { r = e.getBoundingClientRect(); } catch (x) {}
+      if (r && r.width > 0 && r.height > 0) return e;
+    }
+    return null;
+  }
+  // The first post on the feed, as a short fingerprint, so the report can say whether the click moved
+  // anything: a control that ignores script clicks is the one thing this cannot tell from the outside.
+  function firstArticleKey() {
+    try {
+      var a = document.querySelector('[role="feed"] [role="article"]');
+      return a ? (a.textContent || '').slice(0, 80) : '';
+    } catch (x) { return ''; }
+  }
+  function softRefresh() {
+    var now = Date.now();
+    if (now - autoAt < 5 * 60 * 1000) { autoLast = 'throttled'; return 'throttled'; }
+    if (!fbcHomePath()) { autoLast = 'not-feed'; return 'not-feed'; }
+    if (!atFeedTop()) { autoLast = 'not-top'; return 'not-top'; }
+    var p = findPill();
+    if (!p) { autoLast = 'no-pill'; return 'no-pill'; }
+    var before = firstArticleKey();
+    autoAt = now;
+    try { p.click(); } catch (x) {}
+    autoLast = 'clicked';
+    setTimeout(function () { autoLast = firstArticleKey() !== before ? 'ok' : 'no-move'; }, 2500);
+    return 'clicked';
+  }
+  // Kotlin's call, on return from another app: try now, and twice more while Facebook's own poll
+  // brings the control in - it does not exist until there is something new to show.
+  window.__fbcSoftRefresh = function () {
+    autoTries = 0;
+    var step = function () {
+      var r = softRefresh();
+      if (r === 'no-pill' && autoTries < 2) { autoTries++; setTimeout(step, 4000); }
+    };
+    step();
+  };
+  window.__fbcAuto = function () { return autoLast; };
+
   // Tap probe (passive): remembers the last 6 taps as tag/role/size/short UI label, nothing else.
   var taps = [];
   function noteTap(e) {
@@ -1567,7 +1637,7 @@
       ' noreload=' + (C.noreload !== false ? 1 : 0) + '/vis=' + visBlocked +
       ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' videos=' + all +
       ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' x=' + rowExtra + ' w=' + rowWhy + ']' +
-      ' r=' + rowRule + ' n=' + rowCounts + ' bar[' + barState + ']' +
+      ' r=' + rowRule + ' n=' + rowCounts + ' bar[' + barState + ']' + ' auto[' + autoLast + ']' +
       ' ads[m=' + adHideN + ' s=' + scanN + ']' + ' tick[' + tickMs + 'ms]' + ' scan[reads=' + scanReads + ' ms=' + scanMs + ']' +
       // Which video the report is talking about, whether any of our sizing is on it, and what is
       // actually on top of its centre - the three things that separate "we resized it" from "one of
