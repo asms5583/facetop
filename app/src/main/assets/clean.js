@@ -1,4 +1,19 @@
-(function () {
+(function boot() {
+  // Installed as a document-start script since 1.10.1: this runs before the page has a head or a
+  // body, and on an older WebView it can run before the document element exists at all. Everything
+  // below needs documentElement, so the pass waits for it instead of half-running - a throw here
+  // would leave the page with no rules at all, which is the one outcome worse than running late.
+  if (!document.documentElement) {
+    if (boot.__waiting) return;
+    boot.__waiting = 1;
+    try { document.addEventListener('readystatechange', function () { if (document.documentElement) boot(); }); } catch (x) {}
+    try { setTimeout(function () { if (document.documentElement) boot(); }, 0); } catch (x) {}
+    return;
+  }
+  // One page, one pass. A document-start script is installed in every frame on the origin, and these
+  // rules are written for the page Facebook renders, not for a plugin iframe inside it - in an iframe
+  // they would be a second scan, a second tick and a second strip on someone else's document.
+  try { if (window.top !== window.self) return; } catch (x) { return; }
   if (window.__fbc5) return;
   window.__fbc5 = true;
   var C = window.__fbcCfg || {};
@@ -17,6 +32,15 @@
     var st = document.createElement('style');
     st.textContent = css;
     (document.head || document.documentElement).appendChild(st);
+    // At document start there is no head yet, so the style hangs off the document element - it still
+    // applies, but it belongs in the head. One move, on the first readyState change, and never again.
+    if (!document.head) {
+      try {
+        document.addEventListener('readystatechange', function () {
+          try { if (document.head && st.parentElement !== document.head) document.head.appendChild(st); } catch (x) {}
+        });
+      } catch (x) {}
+    }
   }
 
   var ADS = /(Sponsored|مُموَّل|مموّل|ممول|إعلان ممول|ممولة)/;

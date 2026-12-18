@@ -35,6 +35,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -122,6 +123,14 @@ class MainActivity : Activity() {
     private var pendingRebuildUrl: String? = null
     /** clean.js installs once per document, so it is not sent again for an in-page navigation. */
     private var cleanInjected = false
+    /**
+     * The page layer as a document-start script, and the handle that replaces it when the settings
+     * change. Null on a WebView without DOCUMENT_START_SCRIPT, where the layer is injected at
+     * onPageFinished exactly as it was before.
+     */
+    private var cleanHandler: ScriptHandler? = null
+    /** Which path installed the page layer: "doc-start" or "late". It goes in the report. */
+    private var layerSrc = "late"
 
     private var fullscreenLossN = 0
     /** elapsedRealtime of the last onPageFinished, so the report can say how old the document is. */
@@ -697,6 +706,37 @@ class MainActivity : Activity() {
 
     // A WebView with all of the app's wiring. Called at start and again if the page's process is
     // killed under memory pressure, so the page comes back instead of the whole app going down.
+    /** Facebook's own origins: the page layer has nothing to say anywhere else. */
+    private val PAGE_ORIGINS = setOf(
+        "https://facebook.com", "https://*.facebook.com",
+        "https://messenger.com", "https://*.messenger.com"
+    )
+
+    /**
+     * The page layer, installed before the page's own scripts when the WebView can do that
+     * (DOCUMENT_START_SCRIPT, Chrome 87+).
+     *
+     * Until 1.10.0 clean.js was only sent at onPageFinished: the rules, the hiding and the page zoom
+     * all landed after Facebook had built and painted the page, so the feed was restyled in front of
+     * him on every load. From document start the same pass runs on a page that has not been drawn yet.
+     *
+     * The config goes with it in the same script, because clean.js reads its settings once, when it
+     * starts. A settings change therefore replaces the script and reloads the page (showSettings does
+     * both), which is also how it worked before.
+     *
+     * The origins are Facebook's own, not "*": the late injection only ever ran when the finished page
+     * was a Facebook URL, and this keeps that promise in the frames that are not ours to touch.
+     */
+    private fun installPageScript(w: WebView) {
+        try { cleanHandler?.remove() } catch (_: Exception) {}
+        cleanHandler = null
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        cleanHandler = try {
+            WebViewCompat.addDocumentStartJavaScript(w, "window.__fbcCfg=" + cfgJson() + ";" + cleanJs, PAGE_ORIGINS)
+        } catch (_: Exception) { null }
+        layerSrc = if (cleanHandler != null) "doc-start" else "late"
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildWeb(): WebView {
         val w = WebView(this)
@@ -739,6 +779,7 @@ class MainActivity : Activity() {
         } else {
             agentFallback = true
         }
+        installPageScript(w)
         w.addJavascriptInterface(Bridge(), "FBC")
         w.webChromeClient = object : WebChromeClient() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterFullscreen(view, callback)
@@ -917,7 +958,20 @@ class MainActivity : Activity() {
                 if (fb) {
                     view.evaluateJavascript(harvestJs, null)
                     view.evaluateJavascript("window.__fbcCfg=" + cfgJson() + ";", null)
-                    if (!cleanInjected) { cleanInjected = true; view.evaluateJavascript(cleanJs, null) }
+                    // The layer is normally already installed at document start; this is the fallback
+                    // for a WebView without it, and asking first keeps the 50 KB from being sent on
+                    // every page load for nothing.
+                    if (!cleanInjected) {
+                        view.evaluateJavascript("!!window.__fbc5") { on ->
+                            if (on != "true" && !cleanInjected) {
+                                layerSrc = "late"
+                                cleanInjected = true
+                                view.evaluateJavascript(cleanJs, null)
+                            } else if (on == "true") {
+                                layerSrc = "doc-start"
+                            }
+                        }
+                    }
                     view.evaluateJavascript("window.__fbcScan&&window.__fbcScan();", null)
                 }
                 if (fb && restorePending) {
@@ -1233,6 +1287,9 @@ class MainActivity : Activity() {
                     .putString("words", words.text.toString())
                     .apply()
                 web.settings.textZoom = sp.getInt("text", 100)
+                // The layer carries the settings it started with, so it is replaced before the reload
+                // that applies them.
+                installPageScript(web)
                 reloadSettingsN++
                 atNav = snap()
                 web.reload()
@@ -1514,7 +1571,7 @@ class MainActivity : Activity() {
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
-            "restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] " +
+            "restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
             "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify}] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
