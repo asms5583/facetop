@@ -19,6 +19,8 @@ function makeWorld(cfg, withIO) {
       get textContent() { w.reads++; return this._text; },
       style: { setProperty(k, v) { a.styles[k] = v; } },
       matches() { return false; },
+      // The feed rules apply inside a feed; a search result page has no feed, and w.inFeed says so.
+      closest(sel) { return sel === '[role="feed"]' && w.inFeed !== false ? { role: 'feed' } : null; },
       querySelector() { return null; },
       querySelectorAll() { return []; },
     };
@@ -26,6 +28,7 @@ function makeWorld(cfg, withIO) {
     return a;
   };
   w.window = {};
+  w.inFeed = true;
   if (withIO) {
     w.window.IntersectionObserver = function (cb) {
       w.ioCb = cb;
@@ -142,6 +145,23 @@ const body = 'Some Name  posted something that is long enough to count as render
   const a = w.add(body + ' \u0627\u0644\u062a\u0645\u0648\u064a\u0644 \u0648\u0627\u0644\u0627\u0633\u062a\u062b\u0645\u0627\u0631');
   w.api.scan();
   check('«التمويل» is not read as sponsored', !a.styles.display, JSON.stringify(a.styles));
+}
+// Outside the feed the stranger rule must not fire: on a search results page every page and person
+// carries a Follow button, and hiding those hid the results themselves.
+{
+  const w = makeWorld(cfg);
+  w.inFeed = false;
+  const a = w.add(body + ' Follow');
+  a.querySelectorAll = () => [{ textContent: 'متابعة', getAttribute: () => 'متابعة' }];
+  w.api.scan();
+  check('a search result with a Follow button is not hidden', !a.styles.display, JSON.stringify(a.styles));
+}
+{
+  const w = makeWorld(cfg);
+  const a = w.add(body + ' Follow');
+  a.querySelectorAll = () => [{ textContent: 'متابعة', getAttribute: () => 'متابعة' }];
+  w.api.scan();
+  check('the same post inside the feed is still hidden', a.styles.display === 'none', JSON.stringify(a.styles));
 }
 console.log(fails ? 'FAILED ' + fails : 'ALL PASSED');
 process.exit(fails ? 1 : 0);

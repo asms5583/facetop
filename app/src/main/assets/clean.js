@@ -66,7 +66,15 @@
   }
 
   function shouldHide(el, t) {
+    // A sponsored label is a sponsored label wherever it appears, so that rule stays page-wide.
     if (C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || isAd(t.slice(0, 600)))) return true;
+    // The other three are feed concepts - a suggested post, a stranger's post, a reel in the feed - and
+    // applied outside the feed they eat the page they are meant to clean up. The clearest case is search:
+    // every page and person in the results carries a Follow/Join button, so "hide strangers" hid the
+    // results themselves, which is what «البحث مش شغال» looks like from his side.
+    var inFeed = false;
+    try { inFeed = !!el.closest('[role="feed"]'); } catch (x) {}
+    if (!inFeed) return false;
     if (C.stranger && hasStranger(el)) return true;
     if (C.sugg && SUGG.test(t.slice(0, 600))) return true;
     if (C.reels && (REELS.test(t.slice(0, 80)) || el.querySelector('a[href*="/reel/"]'))) return true;
@@ -104,6 +112,10 @@
       // subtree. A post the observer has already reported off screen is not read at all - it will be
       // looked at the moment it scrolls in, because the observer asks for a scan when it does.
       if (el.__fbcVis === false) continue;
+      // A comment is an article inside an article. It is not a post: judging it hid comments whose text
+      // happened to match a rule, and reading every comment on an expanded post was a real cost the
+      // moment he opened a thread.
+      try { if (el.parentElement && el.parentElement.closest('[role="article"]')) continue; } catch (x) {}
       // A post is judged once its text has rendered, and judged again up to three more times, at
       // least 1.5 s apart: Facebook draws the "Sponsored" label (and the follow button of a suggested
       // post) a moment after the body, so a single look at first render let those through for good.
