@@ -259,10 +259,10 @@ function run(env) {
   check('safe diagnostic classifies a specific reel and omits its ID', report({ path: '/reel/1234/' }) === ' barRoute=reel-detail barGate=eligible');
   check('diagnostic reports geometry rejection on reel listing', report({ path: '/reels/' }) === ' barRoute=reels barGate=area');
   check('diagnostic reports feed veto before short-card exception', report({ path: '/reel/1234/', feed: 'feed' }) === ' barRoute=reel-detail barGate=feed');
-  check('diagnostic reports lack of opened-player evidence on home', report({ path: '/', h: 240 }) === ' barRoute=home barGate=path');
+  check('diagnostic reports lack of opened-player evidence on home', report({ path: '/', h: 240 }) === ' barRoute=home barGate=page');
 }
 
-const bad = results.filter(r => !r).length;
+// (counted at the end: the cases below this line are part of the same suite)
 
 // A feed post is a video inside Facebook's feed: the strip must not appear over the feed at all.
 // This is the first half of his 12 December report - the buttons showed up in the main feed.
@@ -324,5 +324,39 @@ const bad = results.filter(r => !r).length;
     'top=' + bar.__props.top);
 }
 
-console.log('\n' + (results.length - bad) + '/' + results.length + ' passed');
-process.exit(bad ? 1 : 0);
+
+// His 18 December screenshot: the strip floating over a STILL IMAGE on a post page, with a pause
+// button on a picture that cannot pause. The page was not the feed, not a reel and not a video page,
+// so it took the "other" branch, which accepted any video at least 60% wide and 25% tall wherever it
+// sat on the page - a background video, a preloaded one, or a video in a suggested post further down.
+// «مفيش أي شريط تحكم عايم»: on a page that is not a player, only the overlay player counts.
+{
+  const photo = { zh: 1, iw: 360, ih: 735, top: 0, w: 360, h: 412, vw: 0, vh: 0 };
+  // A bar that was never created is as hidden as one told to hide: both mean no strip.
+  const state = opts => {
+    const bar = run(makeEnv({ ...photo, ...opts }));
+    return { shown: bar.__props.display === 'flex', display: bar.__props.display, report: bar.report };
+  };
+  const onPhoto = state({ path: '/photo/?fbid=123' });
+  check('a photo post page gets no strip', !onPhoto.shown, 'display=' + onPhoto.display + onPhoto.report);
+  check('and the report says the page is the reason', onPhoto.report === ' barRoute=other barGate=page', onPhoto.report);
+  const onPermalink = state({ path: '/permalink.php?story_fbid=9' });
+  check('a post permalink with a stray video gets no strip', !onPermalink.shown,
+    'display=' + onPermalink.display + onPermalink.report);
+  const onProfile = state({ path: '/some.profile' });
+  check('a profile page gets no strip', !onProfile.shown, 'display=' + onProfile.display);
+  // The overlay player he opened over that same page is still his video, and keeps the strip.
+  const overlay = state({ path: '/photo/?fbid=123', fixed: true, top: 0, h: 700, vw: 720, vh: 1280 });
+  check('the overlay player over a post page keeps the strip', overlay.shown,
+    'display=' + overlay.display + overlay.report);
+  // A fixed layer that is only a card wrapper is not a player: full width but short is the feed card.
+  const card = state({ path: '/photo/?fbid=123', fixed: true, top: 100, h: 240, vw: 720, vh: 480 });
+  check('a fixed card wrapper is not a player', !card.shown, 'display=' + card.display + card.report);
+  // A video page he opened is still a player, fixed or not.
+  const videoPage = state({ path: '/videos/456/' });
+  check('a video page keeps the strip', videoPage.shown, 'display=' + videoPage.display);
+}
+
+const failed = results.filter(r => !r).length;
+console.log('\n' + (results.length - failed) + '/' + results.length + ' passed');
+process.exit(failed ? 1 : 0);

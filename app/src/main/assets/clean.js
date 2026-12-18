@@ -134,6 +134,49 @@
       if (shouldHide(el, t)) hide(el, C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || isAd(t.slice(0, 600))));
       if (io && (el.__fbc >= 4)) { try { io.unobserve(el); } catch (x) {} }
     }
+    hideComposer();
+  // ---------- comment writing is off ----------
+  // «إضافة التعليقات غير فعالة» و«بتاخد وقت رهيب»، ثم القرار: «شيل إضافة التعليقات خالص من النسخة
+  // الجاية ونطورها بعدين» (2026-12-18). The only place a comment can be typed in this app is
+  // Facebook's own composer, so the composer is hidden wherever it appears: the bar docked under the
+  // feed, and the one under a post or a comment thread. The thread itself stays readable, no rule of
+  // ours hides a comment, and the collector still reads what is on screen.
+  //
+  // It is found by what it is, not by where it is: a contenteditable textbox whose own label or whose
+  // two parents' labels say "comment" / «تعليق». The search box and the post composer say something
+  // else and are left alone. What gets hidden is the nearest short ancestor of that box (140 px or
+  // less, stopping at the article so a post is never hidden with it) - the row itself, not the page.
+  var cHidN = 0;
+  function hideComposer() {
+    var ts;
+    try { ts = document.querySelectorAll('[contenteditable="true"][role="textbox"]'); } catch (x) { return; }
+    for (var i = 0; i < ts.length; i++) {
+      var t = ts[i];
+      if (t.__fbcCx) continue;
+      var lab = '';
+      try {
+        lab = [t.getAttribute('aria-label'), t.getAttribute('aria-placeholder'),
+          t.getAttribute('data-placeholder'), t.getAttribute('placeholder')].join(' ');
+        var up = t.parentElement;
+        for (var k = 0; k < 2 && up; k++) { lab += ' ' + (up.getAttribute('aria-label') || ''); up = up.parentElement; }
+      } catch (x) {}
+      if (!/comment|تعليق/i.test(lab)) continue;
+      var box = t.parentElement, target = t.parentElement, n = 0;
+      while (box && n < 6) {
+        var isArt = false;
+        try { isArt = box.getAttribute && box.getAttribute('role') === 'article'; } catch (x) {}
+        if (isArt) break;
+        var r = null;
+        try { r = box.getBoundingClientRect(); } catch (x) {}
+        if (r && r.height > 0 && r.height <= 140) target = box;
+        box = box.parentElement; n++;
+      }
+      try { target.style.setProperty('display', 'none', 'important'); } catch (x) {}
+      t.__fbcCx = 1; cHidN++;
+    }
+  }
+  window.__fbcComposerN = function () { return cHidN; };
+
     if (C.stories) {
       var ss = document.querySelectorAll('[aria-label="Stories"],[data-pagelet*="Stories"],[aria-label="القصص"]');
       for (var j = 0; j < ss.length; j++) hide(ss[j]);
@@ -632,15 +675,17 @@
     if (route === 'reel-detail') return w >= 64 && h >= 48 ? '' : 'area';
     if (w * h < innerWidth * innerHeight * 0.05) return 'area';
     if (route === 'reels' || route === 'video') return '';
-    // On the feed page only a video he opened counts: a fixed layer over it that takes most of the
-    // screen, which is what the overlay player is. A feed card is full width but short, so the height
-    // test is the one that separates them. «مفيش شريط في الفيد» - the strip has no place in the feed.
-    if (route === 'home') {
-      if (!fbcFixedAncestor(v)) return 'path';
-      return (w >= innerWidth * 0.8 && h >= innerHeight * 0.45) ? '' : 'path';
-    }
-    if (fbcFixedAncestor(v)) return '';
-    return w >= innerWidth * 0.6 && h >= innerHeight * 0.25 ? '' : 'path';
+    // Every other page - the feed, a post, a photo, a profile, a group, search - is not a player, so
+    // the only video the strip may belong to there is one he opened over it: a fixed layer that takes
+    // most of the screen, which is what the overlay player is. A feed card is full width but short, so
+    // the height test is the one that separates them.
+    // «مفيش أي شريط تحكم عايم» (2026-12-18): until 1.9.9 this branch accepted any video at least 60%
+    // wide and 25% tall wherever it sat on the page, so a background video, a preloaded one or a
+    // video in a suggested post could put the strip over a photo post - his screenshot: the strip
+    // floating on a still image with a pause button on it. The gate is now the page, not the size:
+    // on a page that is not a player, nothing but the overlay player qualifies.
+    if (fbcFixedAncestor(v)) return (w >= innerWidth * 0.8 && h >= innerHeight * 0.45) ? '' : 'overlay';
+    return 'page';
   }
   // Keep the target while it still qualifies so a preloading video cannot steal the strip.
   function barTarget() {
