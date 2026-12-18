@@ -27,7 +27,7 @@ function block(from, toFn) {
 const breaker = block('var fitSeen = null', 'fitState');
 const body = breaker + '\n' + cut('undoFit') + '\n' + cut('rightEdge') + '\n' + cut('fitReels') +
   '\nreturn { fitReels: fitReels, fitState: fitState };';
-const make = new Function('C', 'document', 'onReelPath', 'innerWidth', 'innerHeight', 'location', body);
+const make = new Function('C', 'document', 'onReelPath', 'fbcHomePath', 'innerWidth', 'innerHeight', 'location', body);
 
 const results = [];
 function check(name, ok, detail) {
@@ -78,7 +78,7 @@ function player(opts) {
 
 function world(p, loc) {
   const doc = { querySelectorAll: (sel) => (sel === 'video' ? [p.v] : []) };
-  const fns = make({ fit: true }, doc, () => true, 360, 735, loc, () => {}, (box) => {
+  const fns = make({ fit: true }, doc, () => true, () => false, 360, 735, loc, () => {}, (box) => {
     let m = 0;
     for (let i = 0; i < box.children.length; i++) m = Math.max(m, box.children[i].getBoundingClientRect().right);
     return m;

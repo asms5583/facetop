@@ -3,10 +3,17 @@
   window.__fbc5 = true;
   var C = window.__fbcCfg || {};
 
-  var css = '';
+  // His zoom complaint, in his words: «لما ادوس على المنشور او الصورة» - a tap (or a slow double tap) on
+  // a post or a photo zoomed the page in. That is Chromium's double-tap zoom, not our page zoom:
+  // touch-action:manipulation tells the browser to allow panning and pinching and nothing else, so a
+  // double tap stays a double tap on the post. It is written on html and body, which covers the page
+  // without touching any of Facebook's own touch handling.
+  // text-size-adjust:none stops Chrome's font autosizing, which re-inflates text on wide blocks and is
+  // the other half of "it zooms by itself".
+  var css = 'html,body{touch-action:manipulation!important;-webkit-text-size-adjust:none!important;text-size-adjust:none!important}';
   if (C.bold) css += 'html:not(.fbc-reel) body *{font-weight:700!important}';
   if (C.dark) css += 'html{filter:invert(1) hue-rotate(180deg)}img,video,picture,canvas{filter:invert(1) hue-rotate(180deg)}';
-  if (css) {
+  {
     var st = document.createElement('style');
     st.textContent = css;
     (document.head || document.documentElement).appendChild(st);
@@ -86,11 +93,17 @@
       }, { rootMargin: '400px 0px' });
     }
   } catch (x) { io = null; }
+  var scanReads = 0, scanMs = 0;
   function scan() {
     scanN++;
+    var t0 = (window.performance && performance.now) ? performance.now() : 0;
     var els = document.querySelectorAll(SEL);
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
+      // Reading textContent of a whole post is the expensive part of this pass: it walks the entire
+      // subtree. A post the observer has already reported off screen is not read at all - it will be
+      // looked at the moment it scrolls in, because the observer asks for a scan when it does.
+      if (el.__fbcVis === false) continue;
       // A post is judged once its text has rendered, and judged again up to three more times, at
       // least 1.5 s apart: Facebook draws the "Sponsored" label (and the follow button of a suggested
       // post) a moment after the body, so a single look at first render let those through for good.
@@ -102,6 +115,7 @@
       if (seen && el.__fbcVis === false) continue; // far off screen: look again when it comes back
       if (!seen && io) { try { io.observe(el); } catch (x) {} }
       var t = el.textContent || '';
+      scanReads++;
       if (t.length < 20) continue; // not rendered yet, check again later
       el.__fbc = seen + 1;
       el.__fbcAt = nowMs;
@@ -112,6 +126,7 @@
       var ss = document.querySelectorAll('[aria-label="Stories"],[data-pagelet*="Stories"],[aria-label="القصص"]');
       for (var j = 0; j < ss.length; j++) hide(ss[j]);
     }
+    if (t0) scanMs = Math.round(((performance.now ? performance.now() : 0) - t0) * 10) / 10;
   }
 
   var timer = 0;
@@ -1017,13 +1032,22 @@
   }
   // Only the posts near the screen, and at most eight of them per pass: this runs on the same tick
   // as everything else and must not become the reason the feed stutters.
+  var rowArts = null, rowArtsAt = 0;
   function centerRows() {
     // The three under a post exist on the feed. A reel page has a vertical rail instead, and centring
     // anything there would move the page's own layout for no reason he asked for.
     if (!fbcHomePath()) { try { if (!document.querySelector('[role="feed"]')) return; } catch (x) { return; } }
-    var arts = document.querySelectorAll(SEL), n = 0;
+    // One query for the whole feed, refreshed every twelve seconds: asking the document for every
+    // article on every pass was the pass's largest cost, and a feed that changes within twelve seconds
+    // is caught by the next refresh anyway.
+    var nowMs = Date.now();
+    if (!rowArts || nowMs - rowArtsAt > 12000) { rowArts = document.querySelectorAll(SEL); rowArtsAt = nowMs; }
+    var arts = rowArts, n = 0;
     for (var i = 0; i < arts.length && n < 8; i++) {
       var a = arts[i];
+      // A comment is an article inside an article: it has no like/comment/share row of its own, and on
+      // a post with its comments expanded this pass was walking every one of them.
+      try { if (a.parentElement && a.parentElement.closest('[role="article"]')) continue; } catch (x) {}
       // A post already centred needs no measurement at all, and one the observer has reported as off
       // screen needs none either. That is what keeps a steady tick at zero layouts: before this, the
       // pass measured up to eight posts every 3.2 s just to find they were all done.
@@ -1463,7 +1487,7 @@
       ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' videos=' + all +
       ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' x=' + rowExtra + ' w=' + rowWhy + ']' +
       ' r=' + rowRule + ' n=' + rowCounts + ' bar[' + barState + ']' +
-      ' ads[m=' + adHideN + ' s=' + scanN + ']' + ' tick[' + tickMs + 'ms]' +
+      ' ads[m=' + adHideN + ' s=' + scanN + ']' + ' tick[' + tickMs + 'ms]' + ' scan[reads=' + scanReads + ' ms=' + scanMs + ']' +
       // Which video the report is talking about, whether any of our sizing is on it, and what is
       // actually on top of its centre - the three things that separate "we resized it" from "one of
       // our elements swallowed the tap" from "Facebook's own player is not starting".

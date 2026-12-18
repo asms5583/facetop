@@ -24,7 +24,8 @@ function breakerBlock() {
 }
 const body = breakerBlock() + '\n' + cut('undoFit') + '\n' + cut('rightEdge') + '\n' + cut('fitReels') +
   '\nreturn { fitReels: fitReels, fitState: fitState };';
-const make = new Function('C', 'document', 'onReelPath', 'innerWidth', 'innerHeight',
+// fbcHomePath is the guard that keeps the fit off the feed; these cases are reel pages, so it is false.
+const make = new Function('C', 'document', 'onReelPath', 'fbcHomePath', 'innerWidth', 'innerHeight',
   'undoFit', 'rightEdge', 'location', body);
 const REEL = { pathname: '/reel/1234567890', search: '' };
 
@@ -79,7 +80,7 @@ function world(p) {
   };
   const doc = { querySelectorAll: (sel) => (sel === 'video' ? [v] : []) };
   // The cut undoFit is used by the code under test; an undo shows up as __fbcFit going null.
-  const fns = make({ fit: true }, doc, () => true, 360, 735, () => {}, (box) => {
+  const fns = make({ fit: true }, doc, () => true, () => false, 360, 735, () => {}, (box) => {
     let m = 0;
     for (let i = 0; i < box.children.length; i++) m = Math.max(m, box.children[i].getBoundingClientRect().right);
     return m;
