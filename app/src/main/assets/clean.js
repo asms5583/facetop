@@ -778,42 +778,12 @@
       // 659 lands at 507 on screen. 1.0 wrote the screen value straight through, so on any zoomed
       // page the row sat 23% too high. Divide at the moment of writing, like the height rule does.
       var zh = parseFloat(document.documentElement.style.zoom) || 1;
-      var gs = document.querySelectorAll('[role="group"][aria-label="Video player"]');
+      // Facebook's own player row is left where Facebook put it. Until 1.11 it was rewritten to a
+      // fixed position on top of the video, and a fixed element stays fixed: after the video scrolled
+      // away or the page changed, that row was still pinned over whatever was underneath - one of the
+      // "floating buttons in the wrong place" he kept seeing («الازار الغبية العايمة»). It also cost
+      // up to ten forced layouts a tick. Our own strip is the only control of ours on a player now.
       movedN = 0;
-      for (var i = 0; i < gs.length; i++) {
-        var g = gs[i], r = g.getBoundingClientRect();
-        var small = r.width > 0 && r.width <= 260 && r.height <= 90;
-        if (!g.__fbcMoved && !small) continue;
-        var W = 240, H = 52;
-        var top = Math.min(pr.bottom + 16, innerHeight - 190), left = Math.max(4, pr.left + pr.width / 2 - W / 2);
-        // Moved once per element, and again only when the place it was put drifts by more than 3 px.
-        // Before 1.8 every tick rewrote ten properties and measured in between: four to eight forced
-        // layouts a tick, and any write landing while Facebook renders is a visible jump.
-        var first = !g.__fbcMoved;
-        if (!first && Math.abs((g.__fbcGt || 0) - top) <= 3 && Math.abs((g.__fbcGl || 0) - left) <= 3) continue;
-        g.__fbcMoved = 1; movedN++;
-        var set = function (t, l) {
-          g.style.setProperty('position', 'fixed', 'important');
-          g.style.setProperty('width', (W / zh) + 'px', 'important');
-          g.style.setProperty('height', (H / zh) + 'px', 'important');
-          g.style.setProperty('top', (t / zh) + 'px', 'important');
-          g.style.setProperty('left', (l / zh) + 'px', 'important');
-          g.style.setProperty('opacity', '1', 'important');
-          g.style.setProperty('visibility', 'visible', 'important');
-          g.style.setProperty('pointer-events', 'auto', 'important');
-          g.style.setProperty('z-index', '2147483000', 'important');
-          g.style.setProperty('display', 'flex', 'important');
-          g.style.setProperty('justify-content', 'space-around', 'important');
-          g.style.setProperty('align-items', 'center', 'important');
-          g.style.setProperty('transform', 'none', 'important');
-        };
-        set(top, left);
-        if (first) {
-          var r2 = g.getBoundingClientRect();
-          if (Math.abs(r2.top - top) > 3 || Math.abs(r2.left - left) > 3) set(top + (top - r2.top), left + (left - r2.left));
-        }
-        g.__fbcGt = top; g.__fbcGl = left;
-      }
       // Our own row sits just under the visible video, never on the video itself: over the video the
       // taps compete with Facebook's own player handlers and the app stutters. Facebook's own player
       // row is moved out of the caption, but it is usually invisible afterwards, so our row is always
@@ -1175,7 +1145,9 @@
     if ((onReelPath() || onVideoPage()) && (tickN % 2) === 0) { try { fitReels(); } catch (x) {} }
     if (C.fit) { try { capTick(); } catch (x) {} }
     if ((tickN % 4) === 0) { try { centerRows(); } catch (x) {} }
-    if ((tickN % 8) === 0) { try { chromeTick(); } catch (x) {} }
+    // What is docked at the bottom changes when a thread opens, not every six seconds: every 24 ticks
+    // (19 s) is enough, and elementFromPoint forces a layout each time it runs.
+    if ((tickN % 24) === 0) { try { chromeTick(); } catch (x) {} }
     if (t0) tickMs = Math.round(((performance.now ? performance.now() : 0) - t0) * 10) / 10;
   }, 800);
 

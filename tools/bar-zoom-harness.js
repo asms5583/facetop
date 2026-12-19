@@ -215,25 +215,21 @@ function run(env) {
   check('a steady tick writes no position again', writes === 0, 'writes=' + writes + ' props=' + before);
 }
 
-// Facebook's own player group, moved: it must land where it was asked to, on screen.
+// Facebook's own player row is no longer moved at all (1.12): a fixed row stayed fixed after the
+// video scrolled away, which is one of the floating buttons in the wrong place. What is checked now
+// is that the tick leaves it alone.
 {
   const group = { __props: {}, children: [], isConnected: true };
   const props = { left: 80, top: 300, width: 200, height: 40 };
   group.style = {};
   group.style.setProperty = (k, v) => { props[k] = v; };
-  group.getBoundingClientRect = () => {
-    const px = (k, d) => { const v = parseFloat(props[k]); return isNaN(v) ? d : v; };
-    const left = px('left', 0), top = px('top', 0), w = px('width', 0), h = px('height', 0);
-    return { left: left * 0.77, top: top * 0.77, width: w * 0.77, height: h * 0.77,
-             right: (left + w) * 0.77, bottom: (top + h) * 0.77 };
-  };
-  const env = makeEnv({ zh: 0.77, iw: 360, ih: 735, top: 100, w: 360, h: 500, vw: 720, vh: 1000,
-    groups: [group] });
+  group.getBoundingClientRect = () => ({ left: props.left, top: props.top, width: props.width, height: props.height,
+    right: props.left + props.width, bottom: props.top + props.height });
+  const env = makeEnv({ zh: 1, iw: 360, ih: 735, top: 100, w: 360, h: 500, vw: 720, vh: 1000, groups: [group] });
   run(env);
-  const r = group.getBoundingClientRect();
-  check('moved player row lands where it was asked to',
-    Math.abs(r.top - Math.min(612 + 16, 735 - 190)) <= 1 && Math.abs(r.width - 240) <= 1,
-    'top=' + r.top.toFixed(1) + ' w=' + r.width.toFixed(1));
+  check("Facebook's own player row is not touched",
+    props.position === undefined && props.width === 200 && props.top === 300,
+    'position=' + props.position + ' top=' + props.top + ' w=' + props.width);
 }
 
 // The measured 144x80 video is only 4.35% of Ahmed's 360x735 viewport.
