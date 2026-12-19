@@ -675,6 +675,18 @@
   // and its caption sits over the picture - and, until 1.8.8, none of the rules that fix them ran
   // there: the fit and the caption lift were both gated on the reels path.
   function onVideoPage() { return fbcVideoPath() && !onReelPath(); }
+  // A page that IS one video, not a list of them. `/watch` and `/videos` without an id are the browse
+  // lists: a big video on one of those is a card in a list, not a player he opened, and the strip has
+  // no business on it. Only an id in the URL says "he opened this one".
+  function fbcSingleVideo() {
+    try {
+      var p = location.pathname, q = location.search || '';
+      if (/^\/videos?\/[0-9]+/.test(p)) return true;
+      if (/^\/video\.php$/.test(p)) return /[?&]v=[0-9]+/.test(q);
+      if (/^\/watch\/?$/.test(p)) return /[?&]v=[0-9]+/.test(q);
+      return false;
+    } catch (x) { return false; }
+  }
   function fbcHomePath() {
     try { return /^\/(home\.php)?\/?$/.test(location.pathname); } catch (x) { return false; }
   }
@@ -698,7 +710,12 @@
     // floor so thumbnails and off-screen slivers still cannot place the strip.
     if (route === 'reel-detail') return w >= 64 && h >= 48 ? '' : 'area';
     if (w * h < innerWidth * innerHeight * 0.05) return 'area';
-    if (route === 'reels' || route === 'video') return '';
+    // The reels browse page plays one reel at a time, full screen: the strip belongs to that player,
+    // not to a card in the list. And /watch or /videos without an id is a list, so a big video on it
+    // is a card: no strip. (Claude's note on the /watch list, 19 December - the same reasoning as his
+    // own screenshot of the strip sitting over a still post.)
+    if (route === 'reels') return (w >= innerWidth * 0.8 && h >= innerHeight * 0.45) ? '' : 'list';
+    if (route === 'video') return fbcSingleVideo() ? '' : 'list';
     // Every other page - the feed, a post, a photo, a profile, a group, search - is not a player, so
     // the only video the strip may belong to there is one he opened over it: a fixed layer that takes
     // most of the screen, which is what the overlay player is. A feed card is full width but short, so
@@ -754,6 +771,14 @@
     b.style.setProperty('display', 'none', 'important');
   }
 
+  // Tells the app whether a video he opened is on screen, so its corner button exists only then.
+  // Written to the bridge only when the answer changes.
+  var playerOn = -1;
+  function playerSet(on) {
+    if (playerOn === (on ? 1 : 0)) return;
+    playerOn = on ? 1 : 0;
+    try { if (window.FBC && FBC.player) FBC.player(!!on); } catch (x) {}
+  }
   var barState = '-';
   function barTick() {
     try {
@@ -1140,7 +1165,7 @@
     if (pageHidden()) return;
     var t0 = (window.performance && performance.now) ? performance.now() : 0;
     tickN++;
-    try { reelState(); pageZoom(); barTick(); } catch (x) {}
+    try { reelState(); pageZoom(); barTick(); playerSet(!!(bar && bar.__fbcOn)); } catch (x) {}
     try { reelHeight(); } catch (x) {}
     if ((onReelPath() || onVideoPage()) && (tickN % 2) === 0) { try { fitReels(); } catch (x) {} }
     if (C.fit) { try { capTick(); } catch (x) {} }

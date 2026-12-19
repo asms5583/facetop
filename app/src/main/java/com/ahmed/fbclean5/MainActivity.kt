@@ -574,6 +574,12 @@ class MainActivity : Activity() {
             runOnUiThread { try { placeMenu() } catch (_: Exception) {} }
         }
 
+        /** A video he opened is on screen (true) or not (false): the only time the corner button shows. */
+        @JavascriptInterface
+        fun player(on: Boolean) {
+            runOnUiThread { try { fabView?.visibility = if (on) View.VISIBLE else View.GONE } catch (_: Exception) {} }
+        }
+
         @JavascriptInterface
         fun reel(on: Boolean) {
             runOnUiThread {
@@ -634,20 +640,12 @@ class MainActivity : Activity() {
             fabView = this
             text = "⋯"; textSize = 22f; setTextColor(0xFFFFFFFF.toInt()); gravity = android.view.Gravity.CENTER
             background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
-            setOnClickListener {
-                AlertDialog.Builder(this@MainActivity)
-                    .setItems(Menu.labels) { _, i ->
-                        when (Menu.actionFor(i)) {
-                            MenuAction.PICK_VIDEO -> pickVideo()
-                            MenuAction.SETTINGS -> showSettings()
-                            MenuAction.RELOAD -> { reloadMenuN++; atNav = snap(); web.reload() }
-                            MenuAction.REPORT -> copyReport()
-                            MenuAction.SHARE_LOG -> shareLog()
-                            MenuAction.COLLECT -> collectComments()
-                        }
-                    }.show()
-            }
+            setOnClickListener { showMenu(false) }
         }
+        // «مفيش أي شريط تحكم عايم»: nothing floats over the feed, a photo or a text. The button exists
+        // only while a video he opened is on screen (clean.js tells us through FBC.player); everywhere
+        // else the same menu is one Back press away (see onBackPressed).
+        fab.visibility = View.GONE
         val lp = android.widget.FrameLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt(), android.view.Gravity.BOTTOM or android.view.Gravity.START)
         // «ابعده» - lift it clear of the bar, not perched on it. The bottom of a feed post carries two
         // rows: Facebook's comment composer (about 56 dp) and the like/comment/share row above it
@@ -757,8 +755,13 @@ class MainActivity : Activity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             userAgentString = Cfg.UA
-            setSupportZoom(true)
-            builtInZoomControls = true
+            // «مش عاوزه خالص ... الغى الاتنين» (19 December): no finger zoom and no double-tap zoom in
+            // the WebView at all. The settings sliders stay exactly as they are - page zoom still lays
+            // the page out narrower, text zoom still changes the font - this only takes away the
+            // gesture. FbWebView keeps refusing a second tap as well, so the double tap stays a double
+            // tap even if this is ever turned back on.
+            setSupportZoom(false)
+            builtInZoomControls = false
             displayZoomControls = false
             useWideViewPort = true
             textZoom = sp.getInt("text", 100)
@@ -1105,6 +1108,23 @@ class MainActivity : Activity() {
         val inset = if (has) Math.max(120, Math.round(h + 8f)) else 8
         menuInsetDp = inset
         return inset
+    }
+
+    /** The menu behind the corner button, also opened by Back on the feed. [withExit] adds a way out. */
+    private fun showMenu(withExit: Boolean) {
+        val b = AlertDialog.Builder(this@MainActivity)
+            .setItems(Menu.labels) { _, i ->
+                when (Menu.actionFor(i)) {
+                    MenuAction.PICK_VIDEO -> pickVideo()
+                    MenuAction.SETTINGS -> showSettings()
+                    MenuAction.RELOAD -> { reloadMenuN++; atNav = snap(); web.reload() }
+                    MenuAction.REPORT -> copyReport()
+                    MenuAction.SHARE_LOG -> shareLog()
+                    MenuAction.COLLECT -> collectComments()
+                }
+            }
+        if (withExit) b.setNegativeButton("خروج من التطبيق") { _, _ -> finish() }
+        b.show()
     }
 
     private fun placeMenu() {
@@ -1922,13 +1942,11 @@ class MainActivity : Activity() {
         }
         val plan = Back.plan(paths, list.currentIndex)
         if (plan.stay) {
-            // On the feed: the first press asks, the second one leaves.
-            val now = android.os.SystemClock.uptimeMillis()
-            if (Back.armed(lastBack, now)) { lastBack = 0L; finish() }
-            else {
-                lastBack = now
-                Toast.makeText(this, "اضغط رجوع تاني للخروج من التطبيق", Toast.LENGTH_SHORT).show()
-            }
+            // On the feed there is no floating button any more, so Back opens the menu (with a way
+            // out) instead of arming the exit: settings, reload and the report stay one press away.
+            // This is also the safety net: if the corner button ever fails to appear, the menu is
+            // still reachable here.
+            showMenu(true)
             return
         }
         if (plan.steps < 0 && web.canGoBackOrForward(plan.steps)) web.goBackOrForward(plan.steps)

@@ -80,14 +80,15 @@ function makeEnv(opts) {
 function run(env) {
   const body = 'var bar = null; var barV = null; var ROW_W = 66, ROW_H = 190, BTN = 56, ROW_R = 36, ROW_PAD = 5, ROW_GAP = 6;\n' + cut('pictureRect') + '\n' + cut('fbcOnScreen') + '\n' +
     cut('fbcFixedAncestor') + '\n' + cut('fbcInFeed') + '\n' + cut('fbcInArticle') + '\n' +
-    cut('fbcVideoPath') + '\n' + cut('fbcHomePath') + '\n' + cut('barRoute') + '\n' + cut('barRejection') + '\n' + cut('barReport') + '\n' +
+    cut('fbcVideoPath') + '\n' + cut('fbcHomePath') + '\n' + cut('fbcSingleVideo') + '\n' + cut('barRoute') + '\n' + cut('barRejection') + '\n' + cut('barReport') + '\n' +
     cut('barTarget') + '\n' +
     cut('showBar') + '\n' + cut('hideBar') + '\n' + cut('barTick') +
     '\nreturn { barTick: barTick, barReport: barReport };';
   const f = new Function('document', 'innerWidth', 'innerHeight', 'getComputedStyle', 'ensureBar',
     'onReelPath', 'location', 'movedN0', body);
   const api = f(env.document, env.iw, env.ih, (el) => (el && el.__fixed ? { position: 'fixed' } : { position: 'static' }),
-    () => env.bar, () => /^\/(reel|reels)(\/|$)/.test(env.path), { pathname: env.path }, 0);
+    () => env.bar, () => /^\/(reel|reels)(\/|$)/.test(env.path),
+    { pathname: env.path.split('?')[0], search: env.path.indexOf('?') < 0 ? '' : env.path.slice(env.path.indexOf('?')) }, 0);
   api.barTick();
   env.bar.report = api.barReport(env.video);
   return env.bar;
@@ -354,5 +355,27 @@ function run(env) {
 }
 
 const failed = results.filter(r => !r).length;
+// List pages are not players. Claude's note on 19 December: `/watch` without an id is the browse
+// list, and a big video on it is a card, not something he opened. `/reels` plays one reel at a time
+// full screen, so the strip belongs there - but only on the player, not on a card in the list.
+{
+  const big = { zh: 1, iw: 360, ih: 735, top: 60, w: 360, h: 500, vw: 1280, vh: 720 };
+  const state = opts => {
+    const bar = run(makeEnv({ ...big, ...opts }));
+    return { shown: bar.__props.display === 'flex', report: bar.report };
+  };
+  const watchList = state({ path: '/watch' });
+  check('the /watch list gets no strip', !watchList.shown, 'report=' + watchList.report);
+  check('and the report says list', watchList.report.indexOf('barGate=list') > 0, watchList.report);
+  const watchOne = state({ path: '/watch/?v=123' });
+  check('a single video on /watch keeps the strip', watchOne.shown, 'report=' + watchOne.report);
+  const videosList = state({ path: '/videos' });
+  check('the /videos list gets no strip', !videosList.shown, 'report=' + videosList.report);
+  const reelsPlayer = state({ path: '/reels' });
+  check('the reels player keeps the strip', reelsPlayer.shown, 'report=' + reelsPlayer.report);
+  const reelCard = state({ path: '/reels', w: 160, h: 120, vw: 640, vh: 480 });
+  check('a reel card in the list gets no strip', !reelCard.shown, 'report=' + reelCard.report);
+}
+
 console.log('\n' + (results.length - failed) + '/' + results.length + ' passed');
 process.exit(failed ? 1 : 0);
