@@ -38,7 +38,10 @@ function check(name, ok, detail) {
 // A player model: pk (the child holding the video) and the rail beside it, inside a box that starts
 // at boxLeft. zoom scales pk; transform moves the box. tw = pk width + rail width.
 function player(opts) {
-  const p = { zoom: 1, dx: 0, boxLeft: opts.boxLeft, pkW: opts.pkW, railW: opts.railW, writes: [], undo: 0 };
+  // PZ models the PAGE zoom (documentElement.style.zoom): every rect is measured after it, exactly as
+  // getBoundingClientRect does on a zoomed page.
+  const PZ = opts.pz || 1;
+  const p = { zoom: 1, dx: 0, boxLeft: opts.boxLeft, pkW: opts.pkW, railW: opts.railW, writes: [], undo: 0, pz: PZ };
   const style = (owner) => ({
     set zoom(v) { owner.zoom = v === '' ? 1 : parseFloat(v); p.writes.push('zoom=' + (v === '' ? '""' : v)); },
     get zoom() { return owner.zoom === 1 ? '' : String(owner.zoom); },
@@ -50,35 +53,46 @@ function player(opts) {
     get transform() { return p.dx ? 'translateX(' + p.dx + 'px)' : ''; },
     set flexShrink(v) {},
     set width(v) {},
+    setProperty(k, v) { p.writes.push(k + '=' + v); },
   });
   const pk = { style: style(p) };
   const rail = {
+    contains: () => false,
     getBoundingClientRect: () => {
-      const left = pkLeft() + p.pkW * p.zoom;
-      return { left, width: p.railW, right: left + p.railW };
+      const left = (pkLeft() + p.pkW * p.zoom) * PZ;
+      return { left, width: p.railW * PZ, right: left + p.railW * PZ };
     },
   };
   function pkLeft() { return p.boxLeft + p.dx; }
   pk.getBoundingClientRect = () => {
-    const left = pkLeft(), w = p.pkW * p.zoom;
-    return { left, width: w, right: left + w, height: 256 * p.zoom };
+    const left = pkLeft() * PZ, w = p.pkW * p.zoom * PZ;
+    return { left, width: w, right: left + w, height: 256 * p.zoom * PZ };
   };
   const box = { children: [pk, rail], style: style(p) };
   box.getBoundingClientRect = () => {
-    const left = pkLeft(), w = p.pkW * p.zoom + p.railW;
-    return { left, width: w, right: left + w };
+    const left = pkLeft() * PZ, w = (p.pkW * p.zoom + p.railW) * PZ;
+    return { left, width: w, right: left + w, height: 256 * p.zoom * PZ, top: 0, bottom: 256 * p.zoom * PZ };
   };
   p.pk = pk; p.box = box; p.rail = rail;
   return p;
 }
 
-function world(p) {
+function world(p, opts) {
+  const fresh = !!(opts && opts.fresh);
   const v = {
-    __fbcFit: { pk: p.pk, box: p.box, fs: '', ups: [], tf: '', shifted: false, k: 1.93, tries: 0 },
+    __fbcFit: fresh ? null : { pk: p.pk, box: p.box, fs: '', ups: [], tf: '', shifted: false, k: 1.93, tries: 0 },
     __fbcWhy: '',
-    getBoundingClientRect: () => ({ width: 144, height: 256 }),
+    // A fresh player: the fit finds its box by walking up from the video, and the box holds the video.
+    parentElement: fresh ? p.box : null,
+    getBoundingClientRect: () => ({ width: 144 * p.pz, height: 256 * p.pz, left: 72 * p.pz, top: 0,
+      right: 216 * p.pz, bottom: 256 * p.pz }),
   };
-  const doc = { querySelectorAll: (sel) => (sel === 'video' ? [v] : []) };
+  p.pk.contains = () => true;
+  const doc = {
+    querySelectorAll: (sel) => (sel === 'video' ? [v] : []),
+    // The page zoom as clean.js reads it. '' means 100%.
+    documentElement: { style: { zoom: p.pz === 1 ? '' : String(p.pz) } },
+  };
   // The cut undoFit is used by the code under test; an undo shows up as __fbcFit going null.
   const fns = make({ fit: true }, doc, () => true, () => false, 360, 735, () => {}, (box) => {
     let m = 0;
@@ -103,6 +117,23 @@ function world(p) {
   const right = p.pk.getBoundingClientRect().right + p.railW;
   check('after centring it sits inside the screen', left >= 0 && right <= 360,
     'left=' + Math.round(left) + ' right=' + Math.round(right));
+}
+
+// 1b. The same player on a page that is zoomed to 75% (his setting). The picture must still reach the
+// width of the screen: the fit works in screen px, so it needs a third more child zoom than at 100%,
+// and the old flat 2.6 cap refused it.
+{
+  const p = player({ boxLeft: 72, pkW: 144, railW: 79, pz: 0.75 });
+  const w = world(p, { fresh: true });
+  // The first pass grows the player; the next ones let the valve centre it, as the real page does.
+  for (let t = 0; t < 4; t++) w.fns.fitReels();
+  const box = p.box.getBoundingClientRect();
+  check('at page zoom 75% the fit still fills the screen', box.width >= 345 && box.width <= 360,
+    'box width=' + Math.round(box.width) + ' k=' + p.zoom + ' why=' + w.v.__fbcWhy);
+  check('and it is not undone', !p.undone(), 'undone=' + p.undone());
+  const right = box.right;
+  check('the player stays inside the screen', box.left >= 0 && right <= 360,
+    'left=' + Math.round(box.left) + ' right=' + Math.round(right));
 }
 
 // 2. Stability: many ticks later nothing more happens - no further valve, no undo.

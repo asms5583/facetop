@@ -58,6 +58,9 @@ function fns(v, iw, ih, pathReel) {
     String(f.reelTargetH(360, 735, 640, 360)));
   const target = f.reelTargetH(360, 735, 360, 640);
   check('layout px divide by the page zoom', Math.round(target / 0.77) === 830, String(Math.round(target / 0.77)));
+  // His setting is 75%, and the page zoom now stays on a video page: the same division, one step less.
+  check('at page zoom 75% the box is written in page px', Math.round(target / 0.75) === 852,
+    String(Math.round(target / 0.75)));
   check('without the division the box would undershoot by 23%', Math.abs(639 - Math.round(639 * 0.77)) === 147,
     String(Math.round(639 * 0.77)));
 }

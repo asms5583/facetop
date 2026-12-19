@@ -39,7 +39,10 @@ function check(name, ok, detail) {
 // zoom or the box's transform is recorded; "rebuild" throws the element away and Facebook hands back
 // a fresh one at Facebook's own size, which is what the phone does on this page.
 function player(opts) {
-  const p = { zoom: 1, dx: 0, boxLeft: opts.boxLeft, pkW: opts.pkW, railW: opts.railW, writes: [] };
+  // PZ is the PAGE zoom: boxLeft/pkW/railW are given in screen px, and a transform written by the code
+  // is a page-space value, so it lands on screen multiplied by PZ - exactly like the real page.
+  const PZ = opts.pz || 1;
+  const p = { zoom: 1, dx: 0, boxLeft: opts.boxLeft, pkW: opts.pkW, railW: opts.railW, writes: [], pz: PZ };
   const style = {
     set zoom(v) { p.zoom = v === '' ? 1 : parseFloat(v); p.writes.push('zoom=' + (v === '' ? '""' : v)); },
     get zoom() { return p.zoom === 1 ? '' : String(p.zoom); },
@@ -52,16 +55,16 @@ function player(opts) {
   function build() {
     const pk = { style: style };
     const rail = { contains: () => false, getBoundingClientRect: () => {
-      const left = p.boxLeft + p.dx + p.pkW * p.zoom;
+      const left = p.boxLeft + p.dx * PZ + p.pkW * p.zoom;
       return { left, width: p.railW, right: left + p.railW };
     } };
     pk.getBoundingClientRect = () => {
-      const left = p.boxLeft + p.dx, w = p.pkW * p.zoom;
-      return { left, width: w, right: left + w, height: 256 * p.zoom };
+      const left = p.boxLeft + p.dx * PZ, w = p.pkW * p.zoom;
+      return { left, width: w, right: left + w, height: 256 * p.zoom * PZ };
     };
     const box = { children: [pk, rail], style: style };
     box.getBoundingClientRect = () => {
-      const left = p.boxLeft + p.dx, w = p.pkW * p.zoom + p.railW;
+      const left = p.boxLeft + p.dx * PZ, w = p.pkW * p.zoom + p.railW;
       return { left, width: w, right: left + w, height: 400 };
     };
     const v = { __fbcWhy: '', getBoundingClientRect: () => ({ width: opts.elW || 144, height: opts.elH || 256 }),
@@ -77,7 +80,10 @@ function player(opts) {
 }
 
 function world(p, loc) {
-  const doc = { querySelectorAll: (sel) => (sel === 'video' ? [p.v] : []) };
+  const doc = {
+    querySelectorAll: (sel) => (sel === 'video' ? [p.v] : []),
+    documentElement: { style: { zoom: p.pz === 1 ? '' : String(p.pz) } },
+  };
   const fns = make({ fit: true }, doc, () => true, () => false, 360, 735, loc, () => {}, (box) => {
     let m = 0;
     for (let i = 0; i < box.children.length; i++) m = Math.max(m, box.children[i].getBoundingClientRect().right);
@@ -167,6 +173,23 @@ function world(p, loc) {
   const fns = world(p, loc);
   fns.fitReels();
   check('the state reads fit[a= r= d=]', /^fit\[a=\d+ r=\d+ d=[01]\]$/.test(fns.fitState()), fns.fitState());
+}
+
+// On a page zoomed to 75% (his setting) the fit must still reach the width of the screen, and must
+// still settle: no zoom in, zoom out, zoom in again.
+{
+  // The same player as case 1, measured on a page at 75%: 144 px wide at 100% is 108 on screen.
+  const p = player({ boxLeft: 54, pkW: 108, railW: 59.25, elW: 108, elH: 192, pz: 0.75 });
+  const w = world(p, { pathname: '/reel/1234567890', search: '' });
+  for (let t = 0; t < 6; t++) w.fitReels();
+  const box = p.box.getBoundingClientRect();
+  check('at page zoom 75% the fit reaches the screen width', box.width >= 345 && box.width <= 360,
+    'box=' + Math.round(box.width) + ' k=' + p.zoom);
+  const before = p.writes.length;
+  for (let t = 0; t < 10; t++) w.fitReels();
+  check('and then it stops writing', p.writes.length === before, before + ' -> ' + p.writes.length);
+  check('and it stays inside the screen', box.left >= 0 && box.right <= 361,
+    'left=' + Math.round(box.left) + ' right=' + Math.round(box.right));
 }
 
 const bad = results.filter((r) => !r).length;

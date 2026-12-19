@@ -474,11 +474,12 @@ class MainActivity : Activity() {
     }
 
     private fun bumpText(d: Int) {
-        val key = if (onReelNow) "rtext" else "text"
-        val v = (sp.getInt(key, 100) + d).coerceIn(50, 300)
-        sp.edit().putInt(key, v).apply()
+        // One text size everywhere: a reel no longer has a size of its own, so the gesture changes the
+        // one that is actually in use.
+        val v = (sp.getInt("text", 100) + d).coerceIn(50, 300)
+        sp.edit().putInt("text", v).apply()
         web.settings.textZoom = v
-        android.widget.Toast.makeText(this, (if (onReelNow) "Reels " else "") + "text $v%", android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(this, "text $v%", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     inner class Bridge {
@@ -574,17 +575,28 @@ class MainActivity : Activity() {
             runOnUiThread { try { placeMenu() } catch (_: Exception) {} }
         }
 
-        /** A video he opened is on screen (true) or not (false): the only time the corner button shows. */
+        /**
+         * A video he opened is on screen (true) or not (false): the only time the corner button shows.
+         * [why] is the page's own route and strip state, kept for the report and the log - the button
+         * appearing where it should not is exactly the case that needs evidence, not a guess.
+         */
         @JavascriptInterface
-        fun player(on: Boolean) {
-            runOnUiThread { try { fabView?.visibility = if (on) View.VISIBLE else View.GONE } catch (_: Exception) {} }
+        fun player(on: Boolean, why: String) {
+            runOnUiThread {
+                fabWhy = (if (on) "on:" else "off:") + why
+                try { fabView?.visibility = if (on) View.VISIBLE else View.GONE } catch (_: Exception) {}
+                if (on) Log.event(this@MainActivity, "fab-on " + why)
+            }
         }
 
         @JavascriptInterface
         fun reel(on: Boolean) {
             runOnUiThread {
                 onReelNow = on
-                web.settings.textZoom = if (on) sp.getInt("rtext", 100) else sp.getInt("text", 100)
+                // The text size no longer changes with the page either: opening a reel used to switch
+                // the whole document to the reels size and back, the second half of the visible jump.
+                // The reels slider stays in the settings for the day he wants it back.
+                web.settings.textZoom = sp.getInt("text", 100)
             }
         }
     }
@@ -884,6 +896,11 @@ class MainActivity : Activity() {
                 loadingNow = true
                 hideError()
                 cleanInjected = false
+                // A new document has no player of his on it yet, so the corner button starts hidden
+                // and the page reports again when it has one. That is what stops a button that was
+                // shown on the page before from surviving a navigation.
+                try { fabView?.visibility = View.GONE } catch (_: Exception) {}
+                fabWhy = "nav"
                 if (url != null) { lastUrl = url; pageKey = keyOf(url) }
                 // harvest.js is not injected here: at onPageStarted the document is empty, so there is
                 // nothing to harvest and the script was parsed for nothing. onPageFinished injects it
@@ -1097,6 +1114,9 @@ class MainActivity : Activity() {
     @Volatile private var chromeH = 0
     private var lastDlWhy = "none"
     private var fabView: TextView? = null
+    /** Why the corner button is in the state it is in: the page's route and strip state, last reported. */
+    private var fabWhy = "-"
+
     private var fabLp: android.widget.FrameLayout.LayoutParams? = null
     private var menuInsetDp = 120
     private var menuSrc = "composer"
@@ -1618,7 +1638,7 @@ class MainActivity : Activity() {
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
-            "tap[swallow=" + ((web as? FbWebView)?.swallowed ?: 0) + "] restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
+            "tap[swallow=" + ((web as? FbWebView)?.swallowed ?: 0) + "] fab[$fabWhy] restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
             "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify}] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +

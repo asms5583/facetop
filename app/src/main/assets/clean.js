@@ -307,7 +307,12 @@
             // Facebook did not re-centre the grown box: slide it so the player and buttons are centred.
             var dx = (innerWidth - tw) / 2 - lb.left;
             f.shifted = true;
-            f.box.style.transform = 'translateX(' + Math.round(dx) + 'px)';
+            // A transform is a page-space value: on a page zoomed to 75% a screen-space shift lands a
+            // quarter short, and the player stays off centre until the valve gives up on it. The zoom
+            // stays on video pages now, so this has to divide like every other write.
+            var zhs = 1;
+            try { zhs = parseFloat(document.documentElement.style.zoom) || 1; } catch (x) {}
+            f.box.style.transform = 'translateX(' + Math.round(dx / zhs) + 'px)';
             v.__fbcWhy = 'shifted dx=' + Math.round(dx) + ' tw=' + Math.round(tw);
           } else {
             // The grown player overflows the screen. The width that does not scale (the side buttons)
@@ -389,7 +394,13 @@
         v.__fbcSib0 = (v.__fbcSib0 || 0) + 1;
         if (v.__fbcSib0 < 20) { v.__fbcWhy = 'sib0'; continue; }
       }
-      var k = Math.min((innerWidth * 0.97 - others) / pw, (innerHeight * 0.9) / Math.max(pr.height, 1), 2.6);
+      // The cap is on how much the picture grows ON SCREEN, not on the style number. Until 1.12.2 the
+      // page zoom was cleared on a reel page, so a flat 2.6 was the same thing as a screen cap; now
+      // that the zoom stays, a picture at 75% needs a third more child zoom to reach the same width
+      // and a flat 2.6 would refuse it. 2.6 at 100% stays 2.6; at 75% it becomes 3.47, the same size.
+      var zh = 1;
+      try { zh = parseFloat(document.documentElement.style.zoom) || 1; } catch (x) {}
+      var k = Math.min((innerWidth * 0.97 - others) / pw, (innerHeight * 0.9) / Math.max(pr.height, 1), 2.6 / zh);
       if (k < 1.15) { v.__fbcBad = 1; v.__fbcWhy = 'smallk'; continue; }
       // The box and the ancestors that are about as wide as the box (fixed-width wrappers) must be
       // allowed to grow, otherwise the zoomed player overflows to the right.
@@ -772,13 +783,36 @@
   }
 
   // Tells the app whether a video he opened is on screen, so its corner button exists only then.
-  // Written to the bridge only when the answer changes.
-  var playerOn = -1;
-  function playerSet(on) {
-    if (playerOn === (on ? 1 : 0)) return;
-    playerOn = on ? 1 : 0;
-    try { if (window.FBC && FBC.player) FBC.player(!!on); } catch (x) {}
+  // Written to the bridge only when the answer changes, and only after the answer has held for two
+  // ticks: «بسحب من الجنب بيظهر» - a strip that turns on for a moment while the page is moving (a side
+  // swipe, a route change mid-gesture) was enough to leave the app's button behind on a page that has
+  // no player at all. One tick is 800 ms, so a real player still shows it within 1.6 s, and a flash
+  // never does. Hiding is immediate.
+  var playerOn = 0, playerWant = -1, playerHeld = 0;
+  function playerWhy() {
+    try { return barRoute() + '/' + (bar ? barState : '-'); } catch (x) { return '?'; }
   }
+  function playerSay(on) {
+    playerOn = on ? 1 : 0;
+    try { if (window.FBC && FBC.player) FBC.player(!!on, playerWhy()); } catch (x) {}
+  }
+  function playerSet(on) {
+    var want = on ? 1 : 0;
+    if (want !== playerWant) {
+      playerWant = want; playerHeld = 0;
+      if (want === 0 && playerOn === 1) playerSay(false);
+      return;
+    }
+    if (want === 1) {
+      if (playerOn === 1) return;
+      if (playerHeld < 1) { playerHeld++; return; }
+      playerSay(true);
+      return;
+    }
+    if (playerOn === 0) return;
+    playerSay(false);
+  }
+  window.__fbcPlayer = function () { return playerOn; };
   var barState = '-';
   function barTick() {
     try {
@@ -955,7 +989,11 @@
   function pageZoom() {
     try {
       var z = (C.pz || 100) / 100, de = document.documentElement;
-      var want = (onReelPath() || onVideoPage() || z >= 1) ? '' : String(z);
+      // The zoom is the same on every page now. Until 1.12.2 it was cleared on a reel or a video page,
+      // which meant the whole page jumped from 75% to 100% the moment a video opened and back again
+      // when it closed - «زوم صفحة داخل الفيديو مش مظبوط». The player still fills the width: that is
+      // fitReels, which divides by the zoom when it writes, so it works at any zoom.
+      var want = (z >= 1) ? '' : String(z);
       if (de.style.zoom !== want) de.style.zoom = want;
     } catch (x) {}
   }
