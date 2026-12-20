@@ -1,7 +1,7 @@
 package com.ahmed.fbclean5
 
 /** What the corner button's menu can do. The order here is the order on screen. */
-enum class MenuAction { PICK_VIDEO, SETTINGS, RELOAD, REPORT, SHARE_LOG, COLLECT }
+enum class MenuAction { PICK_VIDEO, SETTINGS, RELOAD, REPORT, SHARE_LOG, COLLECT, COLLECT_AUTO }
 
 /**
  * The menu behind the corner button. Its labels and its actions are kept together so a label change
@@ -9,7 +9,7 @@ enum class MenuAction { PICK_VIDEO, SETTINGS, RELOAD, REPORT, SHARE_LOG, COLLECT
  * a reload, the report, the log and the comment collector are the app's six doors, and the index-to-action mapping is unit-tested.
  */
 object Menu {
-    val labels = arrayOf("تنزيل فيديو", "الإعدادات", "تحديث الصفحة", "نسخ التقرير", "مشاركة السجل", "اجمع تعليقات البوست")
+    val labels = arrayOf("تنزيل فيديو", "الإعدادات", "تحديث الصفحة", "نسخ التقرير", "مشاركة السجل", "اجمع تعليقات البوست", "اجمع تعليقات صفحة (سكرول تلقائي)")
 
     fun actionFor(index: Int): MenuAction = when (index) {
         0 -> MenuAction.PICK_VIDEO
@@ -18,6 +18,7 @@ object Menu {
         3 -> MenuAction.REPORT
         4 -> MenuAction.SHARE_LOG
         5 -> MenuAction.COLLECT
+        6 -> MenuAction.COLLECT_AUTO
         else -> MenuAction.REPORT
     }
 }

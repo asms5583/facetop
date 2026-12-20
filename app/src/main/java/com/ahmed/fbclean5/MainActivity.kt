@@ -564,7 +564,18 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun collect(json: String) {
             if (json.length > 400_000) return
-            runOnUiThread { try { showCollect(json) } catch (_: Exception) {} }
+            runOnUiThread {
+                try {
+                    // Inside a batch run the same report is a step in the run, not a dialog for him.
+                    if (batchState == "post") onPostCollected(json) else showCollect(json)
+                } catch (_: Exception) {}
+            }
+        }
+
+        /** The page's slow-scroll progress: start, step, done, stopped, or a challenge. */
+        @JavascriptInterface
+        fun scroll(state: String, n: Int, why: String) {
+            runOnUiThread { try { onBatchScroll(state, n, why) } catch (_: Exception) {} }
         }
 
         @JavascriptInterface
@@ -1000,6 +1011,7 @@ class MainActivity : Activity() {
                     }
                     view.evaluateJavascript("window.__fbcScan&&window.__fbcScan();", null)
                 }
+                if (batchState.isNotEmpty()) { try { batchOnFinished(url) } catch (_: Exception) {} }
                 if (fb && restorePending) {
                     restorePending = false
                     restoreOnResume = false   // the launch restore covers this one; never both
@@ -1117,6 +1129,18 @@ class MainActivity : Activity() {
     /** Why the corner button is in the state it is in: the page's route and strip state, last reported. */
     private var fabWhy = "-"
 
+    // ---------- batch collector (20 December) ----------
+    /** "" when no run is going; "listing" while the page is scrolled, "post" while a post is read. */
+    private var batchState = ""
+    private val batchQueue = ArrayDeque<String>()
+    private val batchRows = ArrayList<RawComment>()
+    private var batchPosts = 0
+    private var batchMax = CollectJob.DEFAULT_POSTS
+    private var batchDlg: AlertDialog? = null
+    private var batchStopped = "done"
+    /** A page that never finishes must not leave a run hanging: each step gets its own ceiling. */
+    private val batchWatch = Runnable { if (batchState.isNotEmpty()) batchStop("timeout") }
+
     private var fabLp: android.widget.FrameLayout.LayoutParams? = null
     private var menuInsetDp = 120
     private var menuSrc = "composer"
@@ -1141,6 +1165,7 @@ class MainActivity : Activity() {
                     MenuAction.REPORT -> copyReport()
                     MenuAction.SHARE_LOG -> shareLog()
                     MenuAction.COLLECT -> collectComments()
+                    MenuAction.COLLECT_AUTO -> startBatchCollect()
                 }
             }
         if (withExit) b.setNegativeButton("خروج من التطبيق") { _, _ -> finish() }
@@ -1556,6 +1581,233 @@ class MainActivity : Activity() {
             .setPositiveButton("تصدير CSV") { _, _ -> exportCollect(o) }
             .setNegativeButton("إغلاق", null)
             .show()
+    }
+
+    // ---------- batch collector: open, scroll slowly, read the first few posts ----------
+
+    /**
+     * «لو متاح اعمل اسكرول» (20 December): he gives the page once, and the app opens it, scrolls it
+     * slowly, opens the first few posts and reads their comments - without him scrolling or opening
+     * anything. It reads only: no posting, no liking, no joining, and the feed is never touched.
+     *
+     * The run is capped ([CollectJob.MAX_POSTS]), every step is spaced, and a verification stops it
+     * on the spot with no retry.
+     */
+    private fun startBatchCollect() {
+        if (batchState.isNotEmpty()) { Toast.makeText(this, "فيه جمع شغال بالفعل", Toast.LENGTH_SHORT).show(); return }
+        val input = EditText(this).apply {
+            hint = "لينك الصفحة أو البوست"
+            setText(web.url ?: Cfg.HOME)
+            setTextColor(0xFF000000.toInt())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("اجمع تعليقات صفحة")
+            .setMessage("هفتح الصفحة، أسكرول بالراحة، وأفتح أول " + CollectJob.DEFAULT_POSTS +
+                " بوستات وأقرا تعليقاتهم. قراءة بس - مفيش نشر ولا تفاعل. ولو فيسبوك طلب تحقق هقف فورًا.")
+            .setView(android.widget.FrameLayout(this).apply { addView(input) })
+            .setPositiveButton("ابدأ") { _, _ ->
+                val url = (input.text?.toString() ?: "").trim()
+                if (url.isEmpty()) return@setPositiveButton
+                batchStart(url)
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun batchStart(url: String) {
+        batchState = "listing"
+        batchStopped = "done"
+        batchQueue.clear()
+        batchRows.clear()
+        batchPosts = 0
+        batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
+        Log.event(this, "batch-start id=" + launchId + " max=" + batchMax)
+        showBatchDialog()
+        atNav = snap()
+        armBatchWatch()
+        web.loadUrl(url)
+    }
+
+    private fun showBatchDialog() {
+        try { batchDlg?.dismiss() } catch (_: Exception) {}
+        batchDlg = AlertDialog.Builder(this)
+            .setTitle("بجمع التعليقات")
+            .setMessage("بفتح الصفحة…")
+            .setNegativeButton("وقف") { _, _ -> batchStop("him") }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun batchSay(msg: String) {
+        try { batchDlg?.setMessage(msg) } catch (_: Exception) {}
+    }
+
+    /** Every page load during a run comes through here, so the run can never wander off. */
+    private fun batchOnFinished(url: String?) {
+        when (batchState) {
+            "listing" -> {
+                if (!Cfg.isFacebook(url)) { batchStop("left"); return }
+                batchSay("بفتح الصفحة… وبعدين أسكرول بالراحة")
+                web.evaluateJavascript("(window.__fbcAutoScroll ? window.__fbcAutoScroll(" + CollectJob.SCROLL_STEPS + ") : 'nojs')") { r ->
+                    if (r != null && (r.contains("feed") || r.contains("nopost") || r.contains("multi"))) {
+                        runOnUiThread { batchStop("noposts") }
+                    }
+                }
+            }
+            "post" -> {
+                if (!Cfg.isFacebook(url)) { batchOpenNext(); return }
+                // A moment for the thread to render before it is read: the same page he would look at.
+                web.postDelayed({
+                    if (batchState != "post") return@postDelayed
+                    web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(0) : 'nojs')", null)
+                }, 1500)
+            }
+        }
+    }
+
+    private fun onBatchScroll(state: String, n: Int, why: String) {
+        if (batchState.isEmpty()) return
+        when (CollectJob.onScroll(state, batchState == "listing")) {
+            CollectJob.Next.STOP_CHALLENGE -> batchStop("challenge")
+            CollectJob.Next.SCROLL_DONE -> {
+                batchSay("بلقط البوستات…")
+                web.evaluateJavascript("(window.__fbcPostLinks ? JSON.stringify(window.__fbcPostLinks(" + batchMax + ")) : '[]')") { r ->
+                    runOnUiThread {
+                        val arr = try {
+                            org.json.JSONArray(r?.let { org.json.JSONTokener(it).nextValue().toString() } ?: "[]")
+                        } catch (e: Exception) { org.json.JSONArray() }
+                        batchQueue.clear()
+                        for (i in 0 until arr.length()) {
+                            val u = arr.optString(i, "")
+                            if (u.isNotEmpty()) batchQueue.add(u)
+                        }
+                        Log.event(this, "batch-links id=" + launchId + " n=" + batchQueue.size)
+                        batchOpenNext()
+                    }
+                }
+            }
+            CollectJob.Next.STEP -> batchSay("بيحمّل تعليقات… (" + n + " تعليق ظاهر، خطوة " + why + ")")
+            CollectJob.Next.IGNORE -> {}
+        }
+    }
+
+    private fun batchOpenNext() {
+        if (batchState.isEmpty()) return
+        if (batchQueue.isEmpty() || batchPosts >= batchMax) { batchFinish(); return }
+        val next = batchQueue.removeFirst()
+        // The first post follows the scroll straight away; every one after it waits a drawn 40-90 s, so
+        // five posts are never opened at one rhythm. The watchdog is off while it waits - the wait is
+        // the plan, not a stuck page.
+        if (batchPosts == 0) { batchOpenPost(next); return }
+        val wait = CollectJob.pauseMs(Math.random())
+        batchState = "wait"
+        disarmBatchWatch()
+        batchSay("مستني " + Math.round(wait / 1000.0) + " ثانية قبل البوست الجاي (" + (batchPosts + 1) + " من " + batchMax + ")")
+        web.postDelayed({
+            if (batchState == "wait") batchOpenPost(next)
+        }, wait)
+    }
+
+    private fun batchOpenPost(url: String) {
+        batchState = "post"
+        batchSay("بفتح بوست " + (batchPosts + 1) + " من " + batchMax + "…")
+        atNav = snap()
+        armBatchWatch()
+        web.loadUrl(url)
+    }
+
+    /** One post's report: its comments become rows, exactly as they were read. */
+    private fun onPostCollected(json: String) {
+        val o = try { org.json.JSONObject(json) } catch (e: Exception) { null }
+        val url = web.url ?: ""
+        var added = 0
+        val cs = o?.optJSONArray("comments")
+        if (cs != null) {
+            for (i in 0 until cs.length()) {
+                val c = cs.optJSONObject(i) ?: continue
+                val text = c.optString("t", "")
+                if (text.isEmpty()) continue
+                batchRows.add(RawComment(url, c.optString("a", ""), c.optString("w", ""), text))
+                added++
+            }
+        }
+        if (o == null || o.has("error")) batchStopped = "error"
+        batchPosts++
+        Log.event(this, "batch-post id=" + launchId + " n=" + added + " total=" + batchRows.size)
+        batchOpenNext()
+    }
+
+    private fun armBatchWatch() {
+        try { web.removeCallbacks(batchWatch) } catch (_: Exception) {}
+        try { web.postDelayed(batchWatch, 45_000L) } catch (_: Exception) {}
+    }
+
+    private fun disarmBatchWatch() {
+        try { web.removeCallbacks(batchWatch) } catch (_: Exception) {}
+    }
+
+    private fun batchStop(why: String) {
+        if (batchState.isEmpty()) return
+        batchState = ""
+        batchStopped = why
+        disarmBatchWatch()
+        try { web.evaluateJavascript("window.__fbcAutoScrollStop&&window.__fbcAutoScrollStop()", null) } catch (_: Exception) {}
+        try { batchDlg?.dismiss() } catch (_: Exception) {}
+        batchDlg = null
+        Log.event(this, "batch-stop id=" + launchId + " why=" + why + " posts=" + batchPosts + " rows=" + batchRows.size)
+        if (why == "challenge") {
+            AlertDialog.Builder(this)
+                .setTitle("وقفت")
+                .setMessage("فيسبوك طلب تحقق أو حذّر. وقفت فورًا ومش هحاول تاني.\n\nاللي اتجمع قبل كده: " +
+                    batchRows.size + " تعليق من " + batchPosts + " بوست.")
+                .setPositiveButton("تصدير اللي اتجمع") { _, _ -> exportRaw() }
+                .setNegativeButton("إغلاق", null)
+                .show()
+            return
+        }
+        if (batchRows.isNotEmpty()) exportRaw() else Toast.makeText(this, CollectJob.summary(batchPosts, 0, why), Toast.LENGTH_LONG).show()
+    }
+
+    private fun batchFinish() {
+        if (batchState.isEmpty()) return
+        batchState = ""
+        batchStopped = "done"
+        disarmBatchWatch()
+        try { batchDlg?.dismiss() } catch (_: Exception) {}
+        batchDlg = null
+        Log.event(this, "batch-done id=" + launchId + " posts=" + batchPosts + " rows=" + batchRows.size)
+        if (batchRows.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("مفيش تعليقات")
+                .setMessage(CollectJob.summary(batchPosts, 0, "noposts"))
+                .setPositiveButton("إغلاق", null)
+                .show()
+            return
+        }
+        exportRaw()
+    }
+
+    /** The raw export: every comment as it was read, no filtering of any kind. */
+    private fun exportRaw() {
+        try {
+            val f = java.io.File(cacheDir, "facetop-comments-raw.csv")
+            f.writeText(CollectJob.csv(batchRows), Charsets.UTF_8)
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".log", f)
+            val i = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            AlertDialog.Builder(this)
+                .setTitle("خلصت")
+                .setMessage(CollectJob.summary(batchPosts, batchRows.size, batchStopped) +
+                    "\n\nالملف فيه كل تعليق زي ما اتقري: لينك البوست، صاحب التعليق، التاريخ، النص - من غير أي فلترة.")
+                .setPositiveButton("ابعت الملف") { _, _ -> startActivity(Intent.createChooser(i, "ابعت ملف التعليقات")) }
+                .setNegativeButton("إغلاق", null)
+                .show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "مش هينفع أصدّر الملف", Toast.LENGTH_SHORT).show()
+        }
     }
 
     /** A CSV Excel opens without arguing: UTF-8 with a BOM, prices first, the comment beside them. */

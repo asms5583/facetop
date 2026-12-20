@@ -1,0 +1,76 @@
+package com.ahmed.fbclean5
+
+/**
+ * One comment exactly as Facebook showed it. Nothing is inferred, nothing is filtered: the price
+ * hunting is Saad's job on his side, and a comment that is not a price is still a comment he may want.
+ */
+data class RawComment(val postUrl: String, val author: String, val time: String, val text: String)
+
+/**
+ * The batch collector: open a page he gives once, scroll it slowly, open each of the first few posts,
+ * read their comments, and hand back one raw CSV.
+ *
+ * The decisions live here, apart from the screen, because they are the ones that must not drift: how
+ * many posts, what a page report means, and what a CSV cell may contain. The rule that outranks the
+ * rest is in [onScroll]: a challenge stops the whole run, and nothing retries.
+ */
+object CollectJob {
+    const val MIN_POSTS = 1
+    const val MAX_POSTS = 5
+    const val DEFAULT_POSTS = 4
+
+    /** Slow scroll on the listing: 60 steps at 1.5 s is a minute and a half, then it stops anyway. */
+    const val SCROLL_STEPS = 60
+
+    fun clampPosts(n: Int): Int = n.coerceIn(MIN_POSTS, MAX_POSTS)
+
+    /**
+     * «عدد بسيط في أوقات عشوائية» (20 December): the pause between one post and the next is drawn, not
+     * fixed - 40 to 90 seconds. A run that opens five posts at the same interval every time is a
+     * pattern; one that wanders is not. [roll] is 0..1, so the decision stays testable.
+     */
+    fun pauseMs(roll: Double): Long = 40_000L + (roll.coerceIn(0.0, 1.0) * 50_000.0).toLong()
+
+    /** What the job does with a state the page reported from its scroll. */
+    enum class Next { SCROLL_DONE, STOP_CHALLENGE, STEP, IGNORE }
+
+    fun onScroll(state: String, isListing: Boolean): Next = when {
+        state == "challenge" -> Next.STOP_CHALLENGE
+        (state == "done" || state == "stopped") && isListing -> Next.SCROLL_DONE
+        state == "step" || state == "start" -> Next.STEP
+        else -> Next.IGNORE
+    }
+
+    /**
+     * A CSV cell. Quotes are doubled, a newline becomes a space (a cell that spans lines is what breaks
+     * a spreadsheet import), and everything else is kept exactly as it was written.
+     */
+    fun csvCell(s: String): String {
+        val v = (s ?: "").replace("\"", "\"\"").replace("\r", " ").replace("\n", " ")
+        return "\"" + v + "\""
+    }
+
+    /** The raw export: one row per comment, post link first, then who said it, when, and what. */
+    fun csv(rows: List<RawComment>): String {
+        val sb = StringBuilder()
+        sb.append('\uFEFF')
+        sb.append("لينك البوست,صاحب التعليق,التاريخ,التعليق\n")
+        for (r in rows) {
+            sb.append(csvCell(r.postUrl)).append(',')
+                .append(csvCell(r.author)).append(',')
+                .append(csvCell(r.time)).append(',')
+                .append(csvCell(r.text)).append('\n')
+        }
+        return sb.toString()
+    }
+
+    /** A one-line summary of a run, for the dialog that ends it. */
+    fun summary(posts: Int, comments: Int, stopped: String): String = when (stopped) {
+        "challenge" -> "وقفت: فيسبوك طالب تحقق أو حذّر. اتبعت $posts بوست و $comments تعليق قبل ما أقف."
+        "him" -> "وقفت زي ما طلبت. $posts بوست و $comments تعليق."
+        "noposts" -> "ملقتش بوستات أفتحها على الصفحة دي."
+        "timeout" -> "الصفحة خدت وقت طويل، فوقفت. $posts بوست و $comments تعليق."
+        "left" -> "الصفحة خرجت من فيسبوك، فوقفت. $posts بوست و $comments تعليق."
+        else -> "خلصت: $posts بوست و $comments تعليق."
+    }
+}

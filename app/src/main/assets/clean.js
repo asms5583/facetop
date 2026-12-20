@@ -1477,6 +1477,110 @@
     return 'go';
   };
 
+  // ---------- slow scroll for the collector (20 December) ----------
+  // «لو متاح اعمل اسكرول»: the collector can only read what the page has loaded, and loading a long
+  // thread by hand is tiring. This scrolls the page itself - slowly, with a stop between steps - and
+  // ends on its own when nothing new arrives. It never clicks, never types, never touches a video, and
+  // it refuses to run on the feed.
+  //
+  // And the moment the page looks like a verification or a warning, it stops and says so: no retry,
+  // no second attempt. That is the one rule that matters more than finishing the list.
+  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '' };
+  var CHAL = /(تحقق من هويتك|تأكيد هويتك|تأكد من هويتك|التحقق من هويتك|نشاط غير معتاد|نشاط مريب|حسابك محظور|تم تقييد حسابك|تم إيقاف حسابك|أدخل الرمز|رمز التحقق|confirm your identity|verify your identity|security check|suspicious activity|unusual activity|temporarily blocked|we suspended|account restricted|enter the code|two-factor)/i;
+  function asChallenge() {
+    try {
+      var bad = document.querySelector('iframe[src*="captcha"], [id*="captcha"], [class*="captcha"], [name*="captcha"]');
+      if (bad) return 'captcha';
+    } catch (x) {}
+    try {
+      var host = document.querySelector('[role="main"]') || document.body;
+      if (!host) return '';
+      var t = (host.innerText || '').slice(0, 4000);
+      if (CHAL.test(t)) return 'text';
+    } catch (x) {}
+    return '';
+  }
+  function asSay(state, n, why) {
+    try { if (window.FBC && FBC.scroll) FBC.scroll(state, n | 0, why || ''); } catch (x) {}
+  }
+  function asCount() {
+    try {
+      var sc = cScope();
+      if (!sc.el) return 0;
+      return cComments(sc.el).list.length;
+    } catch (x) { return 0; }
+  }
+  function asStop(state, why) {
+    if (AS.timer) { clearTimeout(AS.timer); AS.timer = 0; }
+    AS.on = 0;
+    asSay(state, AS.steps, why || '');
+  }
+  function asStep() {
+    AS.timer = 0;
+    if (!AS.on) return;
+    var ch = asChallenge();
+    if (ch) { asStop('challenge', ch); return; }
+    var n = asCount();
+    if (n > AS.last) { AS.last = n; AS.stall = 0; } else { AS.stall++; }
+    asSay('step', n, 's' + AS.steps);
+    if (AS.stall >= 4) { asStop('done', 'nomore'); return; }
+    if (AS.steps >= AS.max) { asStop('done', 'max'); return; }
+    AS.steps++;
+    try {
+      window.scrollBy({ top: Math.round(innerHeight * 0.55), left: 0, behavior: 'smooth' });
+    } catch (x) {
+      try { window.scrollBy(0, Math.round(innerHeight * 0.55)); } catch (y) {}
+    }
+    AS.timer = setTimeout(asStep, 1500);
+  }
+  function fbcAutoScroll(maxSteps) {
+    if (AS.on) return 'busy';
+    if (fbcHomePath()) return 'feed';
+    var sc = cScope();
+    if (!sc.el) return sc.error || 'nopost';
+    AS.on = 1; AS.steps = 0; AS.max = Math.max(1, Math.min(200, +maxSteps || 60));
+    AS.last = -1; AS.stall = 0; AS.why = sc.how;
+    asSay('start', asCount(), sc.how);
+    asStep();
+    return 'go';
+  }
+  window.__fbcAutoScroll = fbcAutoScroll;
+  window.__fbcAutoScrollStop = function () {
+    if (!AS.on) return 'idle';
+    asStop('stopped', 'byhim');
+    return 'stopped';
+  };
+  window.__fbcScrollState = function () { return AS.on ? 'on' : 'off'; };
+
+  // The permalinks of the posts currently on a page, in order, up to [max]. The timestamp of a post is
+  // a link to the post itself; that is what is read, never a "like" or a profile link.
+  function fbcPostLinks(max) {
+    var out = [], seen = {};
+    var lim = Math.max(1, Math.min(8, +max || 4));
+    try {
+      var arts = document.querySelectorAll('[role="feed"] [role="article"]');
+      for (var i = 0; i < arts.length && out.length < lim; i++) {
+        var a = arts[i];
+        try { if (a.parentElement && a.parentElement.closest('[role="article"]')) continue; } catch (x) {}
+        var as = a.querySelectorAll('a[href]'), pick = '';
+        for (var j = 0; j < as.length && j < 24; j++) {
+          var h = as[j].getAttribute('href') || '';
+          if (!/(\/posts\/|story_fbid=|\/permalink\.php|\/videos?\/|\/photo\/|\/share\/)/.test(h)) continue;
+          if (/\/photo\//.test(h) && /\/posts\//.test(pick)) break;
+          pick = h;
+          if (/\/posts\//.test(h)) break;
+        }
+        if (!pick) continue;
+        try { pick = new URL(pick, location.href).href; } catch (x) {}
+        if (seen[pick]) continue;
+        seen[pick] = 1; out.push(pick);
+      }
+    } catch (x) {}
+    return out;
+  }
+  window.__fbcPostLinks = fbcPostLinks;
+  window.__fbcChallenge = function () { return asChallenge(); };
+
   // ---------- what the page itself does, counted for the report ----------
   // Nothing is blocked and nothing is changed: each of these is a counter on the native side. A
   // navigation the page starts is a different fault from a document Chrome restores, and whether the

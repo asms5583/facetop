@@ -1,0 +1,66 @@
+package com.ahmed.fbclean5
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CollectJobTest {
+    @Test fun theRunIsCappedBetweenOneAndFivePosts() {
+        assertEquals(1, CollectJob.clampPosts(0))
+        assertEquals(1, CollectJob.clampPosts(-3))
+        assertEquals(3, CollectJob.clampPosts(3))
+        assertEquals(5, CollectJob.clampPosts(9))
+        assertEquals(4, CollectJob.DEFAULT_POSTS)
+    }
+
+    @Test fun thePauseBetweenPostsIsDrawnBetweenFortyAndNinetySeconds() {
+        assertEquals(40_000L, CollectJob.pauseMs(0.0))
+        assertEquals(90_000L, CollectJob.pauseMs(1.0))
+        assertEquals(65_000L, CollectJob.pauseMs(0.5))
+        // Out-of-range rolls are clamped, never trusted.
+        assertEquals(40_000L, CollectJob.pauseMs(-4.0))
+        assertEquals(90_000L, CollectJob.pauseMs(9.0))
+    }
+
+    @Test fun aChallengeStopsTheRunWhateverElseIsTrue() {
+        assertEquals(CollectJob.Next.STOP_CHALLENGE, CollectJob.onScroll("challenge", true))
+        assertEquals(CollectJob.Next.STOP_CHALLENGE, CollectJob.onScroll("challenge", false))
+    }
+
+    @Test fun aFinishedScrollOnTheListingMovesOn() {
+        assertEquals(CollectJob.Next.SCROLL_DONE, CollectJob.onScroll("done", true))
+        assertEquals(CollectJob.Next.SCROLL_DONE, CollectJob.onScroll("stopped", true))
+    }
+
+    @Test fun aFinishedScrollInsideAPostIsNotTheEndOfTheListing() {
+        assertEquals(CollectJob.Next.IGNORE, CollectJob.onScroll("done", false))
+    }
+
+    @Test fun stepsAreJustProgress() {
+        assertEquals(CollectJob.Next.STEP, CollectJob.onScroll("step", true))
+        assertEquals(CollectJob.Next.STEP, CollectJob.onScroll("start", true))
+        assertEquals(CollectJob.Next.IGNORE, CollectJob.onScroll("something-else", true))
+    }
+
+    @Test fun aCellKeepsItsTextAndLosesItsLineBreaks() {
+        assertEquals("\"سعر 120 جنيه\"", CollectJob.csvCell("سعر 120 جنيه"))
+        assertEquals("\"a,b\"", CollectJob.csvCell("a,b"))
+        assertEquals("\"he said \"\"ok\"\"\"", CollectJob.csvCell("he said \"ok\""))
+        assertEquals("\"line one line two\"", CollectJob.csvCell("line one\nline two"))
+    }
+
+    @Test fun theExportIsRawAndHeaded() {
+        val csv = CollectJob.csv(listOf(
+            RawComment("https://facebook.com/posts/1", "أحمد", "2 س", "سعر 120"),
+            RawComment("https://facebook.com/posts/1", "", "", "متاح؟")
+        ))
+        val lines = csv.trim().split("\n")
+        assertTrue(lines[0].contains("لينك البوست"))
+        assertTrue(lines[0].contains("صاحب التعليق"))
+        assertEquals(3, lines.size)
+        assertTrue(lines[1].startsWith("\"https://facebook.com/posts/1\""))
+        assertTrue(lines[1].endsWith("\"سعر 120\""))
+        // An author the page did not show stays empty, not invented.
+        assertTrue(lines[2].contains("\"\",\"\",\"متاح؟\""))
+    }
+}
