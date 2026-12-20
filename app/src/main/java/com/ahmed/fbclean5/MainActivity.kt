@@ -1595,19 +1595,41 @@ class MainActivity : Activity() {
      */
     private fun startBatchCollect() {
         if (batchState.isNotEmpty()) { Toast.makeText(this, "فيه جمع شغال بالفعل", Toast.LENGTH_SHORT).show(); return }
+        // The page is the only one that knows where it really is: web.url is the last committed URL and
+        // he reported it coming back as the bare home page. Read location.href from the WebView itself,
+        // and only then show the dialog.
+        var done = false
+        val show: (String) -> Unit = { here -> if (!done) { done = true; batchAsk(here) } }
+        try {
+            web.evaluateJavascript("location.href") { r ->
+                runOnUiThread { show((r ?: "").trim('"')) }
+            }
+            web.postDelayed({ runOnUiThread { show(web.url ?: "") } }, 700)
+        } catch (e: Exception) { show(web.url ?: "") }
+    }
+
+    private fun batchAsk(here: String) {
         val input = EditText(this).apply {
             hint = "لينك الصفحة أو البوست"
-            setText(web.url ?: Cfg.HOME)
+            setText(CollectJob.usableUrl(here) ?: here)
             setTextColor(0xFF000000.toInt())
         }
         AlertDialog.Builder(this)
             .setTitle("اجمع تعليقات صفحة")
             .setMessage("هفتح الصفحة، أسكرول بالراحة، وأفتح أول " + CollectJob.DEFAULT_POSTS +
-                " بوستات وأقرا تعليقاتهم. قراءة بس - مفيش نشر ولا تفاعل. ولو فيسبوك طلب تحقق هقف فورًا.")
+                " بوستات وأقرا تعليقاتهم. قراءة بس - مفيش نشر ولا تفاعل. ولو فيسبوك طلب تحقق هقف فورًا.\n\n" +
+                "الصفحه اللي انت عليها دلوقتي: " + (if (here.isEmpty()) "(مقدرتش أقراها)" else here))
             .setView(android.widget.FrameLayout(this).apply { addView(input) })
             .setPositiveButton("ابدأ") { _, _ ->
-                val url = (input.text?.toString() ?: "").trim()
-                if (url.isEmpty()) return@setPositiveButton
+                val url = CollectJob.usableUrl(input.text?.toString())
+                if (url == null) {
+                    AlertDialog.Builder(this)
+                        .setTitle("افتح الصفحة الأول")
+                        .setMessage(CollectJob.summary(0, 0, "home"))
+                        .setPositiveButton("تمام", null)
+                        .show()
+                    return@setPositiveButton
+                }
                 batchStart(url)
             }
             .setNegativeButton("إلغاء", null)
@@ -1621,11 +1643,42 @@ class MainActivity : Activity() {
         batchRows.clear()
         batchPosts = 0
         batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
-        Log.event(this, "batch-start id=" + launchId + " max=" + batchMax)
+        Log.event(this, "batch-start id=" + launchId + " max=" + batchMax + " url=" + url.take(120))
         showBatchDialog()
-        atNav = snap()
         armBatchWatch()
-        web.loadUrl(url)
+        // If the page is already the one he means, nothing is reloaded: the run starts on the document
+        // that is open, with his session exactly as it is. A reload here is what put him on Facebook's
+        // black splash screen in 1.13.0.
+        web.evaluateJavascript("location.href") { r ->
+            val now = (r ?: "").trim('"')
+            runOnUiThread {
+                if (sameUrl(now, url)) {
+                    batchSay("بسكرول في الصفحة اللي انت عليها…")
+                    startScrollHere()
+                } else {
+                    batchSay("بفتح الصفحة…")
+                    atNav = snap()
+                    web.loadUrl(url)
+                }
+            }
+        }
+    }
+
+    private fun sameUrl(a: String, b: String): Boolean {
+        fun norm(u: String) = u.trim().trimEnd('/').substringBefore('#')
+        return norm(a).equals(norm(b), ignoreCase = true)
+    }
+
+    private fun startScrollHere() {
+        if (batchState.isEmpty()) return
+        batchState = "listing"
+        armBatchWatch()
+        web.evaluateJavascript("(window.__fbcAutoScroll ? window.__fbcAutoScroll(" + CollectJob.SCROLL_STEPS + ") : 'nojs')") { r ->
+            val s = r ?: ""
+            if (s.contains("feed") || s.contains("nopost") || s.contains("multi") || s.contains("login")) {
+                runOnUiThread { batchStop(if (s.contains("login")) "login" else "noposts") }
+            }
+        }
     }
 
     private fun showBatchDialog() {
@@ -1648,11 +1701,7 @@ class MainActivity : Activity() {
             "listing" -> {
                 if (!Cfg.isFacebook(url)) { batchStop("left"); return }
                 batchSay("بفتح الصفحة… وبعدين أسكرول بالراحة")
-                web.evaluateJavascript("(window.__fbcAutoScroll ? window.__fbcAutoScroll(" + CollectJob.SCROLL_STEPS + ") : 'nojs')") { r ->
-                    if (r != null && (r.contains("feed") || r.contains("nopost") || r.contains("multi"))) {
-                        runOnUiThread { batchStop("noposts") }
-                    }
-                }
+                startScrollHere()
             }
             "post" -> {
                 if (!Cfg.isFacebook(url)) { batchOpenNext(); return }
@@ -1686,7 +1735,11 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            CollectJob.Next.STEP -> batchSay("بيحمّل تعليقات… (" + n + " تعليق ظاهر، خطوة " + why + ")")
+            CollectJob.Next.STOP_NOSCROLL -> batchStop("noscroll")
+            CollectJob.Next.STOP_LOGIN -> batchStop("login")
+            // The page says which rung of the ladder moved it, how much the document has grown, and
+            // which step this is - the three numbers that say whether a run is working or stuck.
+            CollectJob.Next.STEP -> batchSay("بيحمّل تعليقات… (" + n + " تعليق ظاهر · سكرول: " + why + ")")
             CollectJob.Next.IGNORE -> {}
         }
     }

@@ -25,6 +25,20 @@ object CollectJob {
     fun clampPosts(n: Int): Int = n.coerceIn(MIN_POSTS, MAX_POSTS)
 
     /**
+     * A URL worth opening. The home feed is not: the run would reload Facebook's home page - the black
+     * splash he saw - and collect nothing. `null` means "refuse and tell him to open the page first".
+     */
+    fun usableUrl(raw: String?): String? {
+        val u = (raw ?: "").trim()
+        if (u.isEmpty()) return null
+        val bare = u.replace("https://", "").replace("http://", "").trimEnd('/').lowercase()
+        if (bare == "facebook.com" || bare == "www.facebook.com" || bare == "m.facebook.com" ||
+            bare == "web.facebook.com" || bare == "facebook.com/home.php" || bare == "www.facebook.com/home.php"
+        ) return null
+        return u
+    }
+
+    /**
      * «عدد بسيط في أوقات عشوائية» (20 December): the pause between one post and the next is drawn, not
      * fixed - 40 to 90 seconds. A run that opens five posts at the same interval every time is a
      * pattern; one that wanders is not. [roll] is 0..1, so the decision stays testable.
@@ -32,10 +46,13 @@ object CollectJob {
     fun pauseMs(roll: Double): Long = 40_000L + (roll.coerceIn(0.0, 1.0) * 50_000.0).toLong()
 
     /** What the job does with a state the page reported from its scroll. */
-    enum class Next { SCROLL_DONE, STOP_CHALLENGE, STEP, IGNORE }
+    enum class Next { SCROLL_DONE, STOP_CHALLENGE, STOP_NOSCROLL, STOP_LOGIN, STEP, IGNORE }
 
     fun onScroll(state: String, isListing: Boolean): Next = when {
         state == "challenge" -> Next.STOP_CHALLENGE
+        // Nothing moved the page after three tries: the run says so instead of sitting there silent.
+        state == "noscroll" -> Next.STOP_NOSCROLL
+        state == "login" -> Next.STOP_LOGIN
         (state == "done" || state == "stopped") && isListing -> Next.SCROLL_DONE
         state == "step" || state == "start" -> Next.STEP
         else -> Next.IGNORE
@@ -71,6 +88,10 @@ object CollectJob {
         "noposts" -> "ملقتش بوستات أفتحها على الصفحة دي."
         "timeout" -> "الصفحة خدت وقت طويل، فوقفت. $posts بوست و $comments تعليق."
         "left" -> "الصفحة خرجت من فيسبوك، فوقفت. $posts بوست و $comments تعليق."
+        "noscroll" -> "الصفحة مش بتتسكرول في التطبيق ده (جربت النافذة والحاوية والـscrollIntoView والعجلة). " +
+            "ابعت التقرير وأنا أظبطه على شكلها."
+        "login" -> "الصفحة طالعة شاشة دخول - التطبيق مش مسجل دخول فيها. سجّل دخولك في فيسبوك الأول وبعدين جرّب."
+        "home" -> "انت على الفيد الرئيسي. افتح الصفحة أو البوست اللي عايز تجمعه الأول، وبعدين افتح القائمة."
         else -> "خلصت: $posts بوست و $comments تعليق."
     }
 }

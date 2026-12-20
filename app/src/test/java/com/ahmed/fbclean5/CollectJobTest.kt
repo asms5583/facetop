@@ -27,6 +27,28 @@ class CollectJobTest {
         assertEquals(CollectJob.Next.STOP_CHALLENGE, CollectJob.onScroll("challenge", false))
     }
 
+    @Test fun aBareHomeUrlIsNotWorthOpening() {
+        assertEquals(null, CollectJob.usableUrl(""))
+        assertEquals(null, CollectJob.usableUrl(null))
+        assertEquals(null, CollectJob.usableUrl("https://www.facebook.com/"))
+        assertEquals(null, CollectJob.usableUrl("facebook.com"))
+        assertEquals(null, CollectJob.usableUrl("https://www.facebook.com/home.php"))
+        // A real page is kept exactly as given.
+        assertEquals("https://www.facebook.com/someone/posts/123",
+            CollectJob.usableUrl("https://www.facebook.com/someone/posts/123"))
+        assertEquals("https://www.facebook.com/groups/5",
+            CollectJob.usableUrl("https://www.facebook.com/groups/5"))
+    }
+
+    @Test fun aLoginWallStopsTheRun() {
+        assertEquals(CollectJob.Next.STOP_LOGIN, CollectJob.onScroll("login", true))
+    }
+
+    @Test fun aPageThatWillNotScrollStopsTheRun() {
+        assertEquals(CollectJob.Next.STOP_NOSCROLL, CollectJob.onScroll("noscroll", true))
+        assertEquals(CollectJob.Next.STOP_NOSCROLL, CollectJob.onScroll("noscroll", false))
+    }
+
     @Test fun aFinishedScrollOnTheListingMovesOn() {
         assertEquals(CollectJob.Next.SCROLL_DONE, CollectJob.onScroll("done", true))
         assertEquals(CollectJob.Next.SCROLL_DONE, CollectJob.onScroll("stopped", true))

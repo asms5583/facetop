@@ -1485,7 +1485,7 @@
   //
   // And the moment the page looks like a verification or a warning, it stops and says so: no retry,
   // no second attempt. That is the one rule that matters more than finishing the list.
-  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '' };
+  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '', how: '', dead: 0, h0: 0 };
   var CHAL = /(تحقق من هويتك|تأكيد هويتك|تأكد من هويتك|التحقق من هويتك|نشاط غير معتاد|نشاط مريب|حسابك محظور|تم تقييد حسابك|تم إيقاف حسابك|أدخل الرمز|رمز التحقق|confirm your identity|verify your identity|security check|suspicious activity|unusual activity|temporarily blocked|we suspended|account restricted|enter the code|two-factor)/i;
   function asChallenge() {
     try {
@@ -1500,6 +1500,16 @@
     } catch (x) {}
     return '';
   }
+  // A logged-out WebView shows the login form and nothing else. That is not a page to scroll: it is a
+  // session that is not there, and saying so is better than scrolling a login screen for two minutes.
+  function asLogin() {
+    try {
+      if (/^\/(login|checkpoint|recover)/.test(location.pathname)) return 'login';
+      var f = document.querySelector('input[name="email"], input[name="pass"], form[action*="login"]');
+      if (f && !document.querySelector('[role="feed"]')) return 'login';
+    } catch (x) {}
+    return '';
+  }
   function asSay(state, n, why) {
     try { if (window.FBC && FBC.scroll) FBC.scroll(state, n | 0, why || ''); } catch (x) {}
   }
@@ -1509,6 +1519,95 @@
       if (!sc.el) return 0;
       return cComments(sc.el).list.length;
     } catch (x) { return 0; }
+  }
+  // ---- where the page actually scrolls (his 20 December report: «مش عارف يعمل اسكرول») ----
+  // window.scrollBy is the obvious call and on Facebook's desktop layout it is usually the wrong one:
+  // the page is a fixed-height shell with its own scroller inside. So every step tries a ladder and
+  // keeps the first rung that really moved something: the window, then the nearest scrollable
+  // ancestor of the middle of the screen, then the last post in view (scrollIntoView), then a wheel
+  // event over that ancestor. The rung that worked is remembered and tried first next time.
+  function asPos(el) {
+    try {
+      if (el === window) return window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+      return el.scrollTop || 0;
+    } catch (x) { return 0; }
+  }
+  function asH(el) {
+    try {
+      if (el === window) return document.documentElement.scrollHeight || document.body.scrollHeight || 0;
+      return el.scrollHeight || 0;
+    } catch (x) { return 0; }
+  }
+  function asScrollables() {
+    var out = [];
+    try {
+      var el = document.elementFromPoint(Math.round(innerWidth / 2), Math.round(innerHeight / 2));
+      var n = 0;
+      while (el && el !== document.body && n < 14) {
+        var sh = el.scrollHeight || 0, ch = el.clientHeight || 0;
+        if (sh > ch + 40) out.push(el);
+        el = el.parentElement; n++;
+      }
+    } catch (x) {}
+    return out;
+  }
+  function asTry(el, step) {
+    var before = asPos(el);
+    try {
+      if (el === window) window.scrollBy(0, step);
+      else el.scrollTop = before + step;
+    } catch (x) {}
+    var after = asPos(el);
+    return Math.abs(after - before) >= 4;
+  }
+  function asScrollOnce() {
+    var step = Math.round(innerHeight * 0.55);
+    var list = asScrollables();
+    // The rung that worked last time goes first; the window is always tried.
+    var order = [];
+    if (AS.how === 'window') order.push(window);
+    for (var i = 0; i < list.length; i++) order.push(list[i]);
+    if (AS.how !== 'window') order.push(window);
+    for (var k = 0; k < order.length; k++) {
+      if (asTry(order[k], step)) { AS.how = (order[k] === window) ? 'window' : 'container'; return true; }
+    }
+    // Last post in view: ask the browser to bring it to the bottom of its scroller.
+    try {
+      var arts = document.querySelectorAll('[role="article"]');
+      var lastArt = null;
+      for (var a = 0; a < arts.length; a++) {
+        var r = arts[a].getBoundingClientRect();
+        if (r.top < innerHeight - 40 && r.bottom > 0) lastArt = arts[a];
+      }
+      if (lastArt) {
+        var p0 = asPos(window);
+        lastArt.scrollIntoView({ block: 'end', behavior: 'auto' });
+        if (Math.abs(asPos(window) - p0) >= 4) { AS.how = 'into'; return true; }
+        for (var c = 0; c < list.length; c++) {
+          var q0 = asPos(list[c]);
+          if (Math.abs(asPos(list[c]) - q0) >= 4) { AS.how = 'into'; return true; }
+        }
+        // scrollIntoView on a container that is not the window: check the containers' own positions.
+        for (var d = 0; d < list.length; d++) {
+          if (list[d].scrollTop > 0) { AS.how = 'into'; return true; }
+        }
+      }
+    } catch (x) {}
+    // Wheel over the container: some scrollers listen for it and do the scrolling themselves.
+    try {
+      var t = list[0] || document.body;
+      var p1 = asPos(t === document.body ? window : t);
+      var ev = null;
+      try { ev = new WheelEvent('wheel', { deltaY: step, bubbles: true, cancelable: true }); } catch (x) {}
+      if (ev && t) {
+        t.dispatchEvent(ev);
+        var p2 = asPos(t === document.body ? window : t);
+        if (Math.abs(p2 - p1) >= 4) { AS.how = 'wheel'; return true; }
+      }
+      AS.how = 'wheel';
+      return false;
+    } catch (x) {}
+    return false;
   }
   function asStop(state, why) {
     if (AS.timer) { clearTimeout(AS.timer); AS.timer = 0; }
@@ -1520,26 +1619,29 @@
     if (!AS.on) return;
     var ch = asChallenge();
     if (ch) { asStop('challenge', ch); return; }
+    var lg = asLogin();
+    if (lg) { asStop('login', lg); return; }
     var n = asCount();
     if (n > AS.last) { AS.last = n; AS.stall = 0; } else { AS.stall++; }
-    asSay('step', n, 's' + AS.steps);
-    if (AS.stall >= 4) { asStop('done', 'nomore'); return; }
-    if (AS.steps >= AS.max) { asStop('done', 'max'); return; }
+    if (AS.stall >= 4) { asStop('done', 'nomore ' + AS.how + ' h+' + Math.max(0, asH(window) - AS.h0)); return; }
+    if (AS.steps >= AS.max) { asStop('done', 'max ' + AS.how + ' h+' + Math.max(0, asH(window) - AS.h0)); return; }
+    var moved = asScrollOnce();
     AS.steps++;
-    try {
-      window.scrollBy({ top: Math.round(innerHeight * 0.55), left: 0, behavior: 'smooth' });
-    } catch (x) {
-      try { window.scrollBy(0, Math.round(innerHeight * 0.55)); } catch (y) {}
-    }
+    if (!moved) AS.dead++; else AS.dead = 0;
+    // The dialog gets the truth every step: which rung moved the page, how far the document has grown,
+    // and whether the last attempt moved anything at all.
+    asSay('step', n, (AS.how || '?') + (moved ? '+' : '-') + ' h+' + Math.max(0, asH(window) - AS.h0) + ' s' + AS.steps);
+    if (AS.dead >= 3) { asStop('noscroll', 'tried window,container,into,wheel h+' + Math.max(0, asH(window) - AS.h0)); return; }
     AS.timer = setTimeout(asStep, 1500);
   }
   function fbcAutoScroll(maxSteps) {
     if (AS.on) return 'busy';
+    if (asLogin()) return 'login';
     if (fbcHomePath()) return 'feed';
     var sc = cScope();
     if (!sc.el) return sc.error || 'nopost';
     AS.on = 1; AS.steps = 0; AS.max = Math.max(1, Math.min(200, +maxSteps || 60));
-    AS.last = -1; AS.stall = 0; AS.why = sc.how;
+    AS.last = -1; AS.stall = 0; AS.why = sc.how; AS.how = ''; AS.dead = 0; AS.h0 = asH(window);
     asSay('start', asCount(), sc.how);
     asStep();
     return 'go';
