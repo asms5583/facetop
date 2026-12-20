@@ -1727,12 +1727,16 @@ class MainActivity : Activity() {
             val ready = o.optInt("ready", 0) == 1
             val consent = o.optInt("consent", 0) == 1
             val maxLen = o.optInt("maxLen", 0)
+            val articles = o.optInt("articles", 0)
             runOnUiThread {
                 if (batchState.isEmpty()) return@runOnUiThread
                 if (batchStartLen < 0) batchStartLen = maxLen
-                // A consent or cookie wall has empty shells behind it: say so, do not scroll it.
-                if (consent) { batchStop("consent"); return@runOnUiThread }
-                if (ready || attempt >= CollectJob.WAIT_TRIES) {
+                // A consent or cookie wall with nothing behind it: say so, do not scroll it.
+                if (consent && articles == 0) { batchStop("consent"); return@runOnUiThread }
+                // The wait is only for a document that has no articles at all. A page that has them is
+                // read at once: the 537-comment run had loaded hundreds of comments and still found no
+                // reply block, so a slow paint was never the explanation.
+                if (articles > 0 || ready || attempt >= CollectJob.WAIT_TRIES) {
                     batchWaitMs = attempt * CollectJob.WAIT_STEP_MS
                     Log.event(this, "batch-ready id=" + launchId + " attempt=" + attempt +
                         " ready=" + ready + " maxLen=" + maxLen + " startLen=" + batchStartLen +
@@ -1980,6 +1984,10 @@ class MainActivity : Activity() {
                 " · شكل رقم تليفون: " + probe.optInt("phone", 0) +
                 " · أطول بلوك: " + probe.optInt("len", 0) + " حرف" +
                 " · أطول article: " + probe.optInt("artLen", 0) + " حرف" +
+                " · scope: " + (o?.optString("scope", "") ?: "") + " " + probe.optString("scopeTag", "") +
+                " (" + probe.optInt("scopeLen", 0) + " حرف)" +
+                " · كلمة رد: " + probe.optInt("replyWords", 0) + " [" + probe.optString("replyTags", "") + "]" +
+                " · حروف كل article: " + probe.optString("artLens", "") +
                 " · عدّاد البوست: " + probe.optInt("total", 0) +
                 (if (probe.optString("roles", "").isEmpty()) "" else " · " + probe.optString("roles", ""))
         }

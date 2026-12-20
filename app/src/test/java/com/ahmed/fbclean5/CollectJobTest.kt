@@ -175,6 +175,7 @@ class CollectJobTest {
     @Test fun theWaitHasACeiling() {
         assertTrue(CollectJob.WAIT_TRIES > 0)
         assertTrue(CollectJob.WAIT_STEP_MS > 0)
-        assertTrue(CollectJob.WAIT_TRIES * CollectJob.WAIT_STEP_MS <= 30_000L)
+        // The wait is for a blank document only, and short: about two seconds, never the twelve it was.
+        assertTrue(CollectJob.WAIT_TRIES * CollectJob.WAIT_STEP_MS <= 3_000L)
     }
 }

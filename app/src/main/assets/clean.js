@@ -1414,6 +1414,53 @@
     return out;
   }
 
+  // ---- a comment found by the WORD "Reply", whatever tag or role carries it (1.13.8) ----
+  // Every other strategy needs Facebook to mark the Reply control as role=button or to label a block
+  // "Comment by ...". textContent joins neighbouring elements with no space ("LikeReply"), so the
+  // word-boundary tests above cannot see it either. This one reads the rendered text of leaf elements
+  // and nothing else: an element whose whole text is a reply word, the deepest one carrying it.
+  function cReplyNodes(scope) {
+    var out = [], els = [];
+    try { els = scope.querySelectorAll('span, div, a, button, li'); } catch (x) {}
+    for (var i = 0; i < els.length && i < 6000; i++) {
+      var e = els[i], t = '';
+      try { t = cText(e); } catch (x) {}
+      if (!t || t.length > 6 || !cIsReplyText(t)) continue;
+      var k = null;
+      try { k = e.firstElementChild; } catch (x) {}
+      if (k && cText(k) === t) continue;
+      out.push(e);
+    }
+    return out;
+  }
+  function cByText(scope) {
+    var out = [], seen = {}, nodes = cReplyNodes(scope), i, j;
+    for (i = 0; i < nodes.length && out.length < 400; i++) {
+      // The largest ancestor that holds this Reply and no other one is this comment's own row; the
+      // block that also holds its replies holds several, so the climb stops below it.
+      var blk = nodes[i], p = nodes[i].parentElement, guard = 0;
+      while (p && p !== scope && guard < 14) {
+        var cnt = 0;
+        for (j = 0; j < nodes.length; j++) { try { if (p.contains(nodes[j])) cnt++; } catch (x) {} }
+        if (cnt !== 1 || cText(p).length > 1500) break;
+        blk = p; p = p.parentElement; guard++;
+      }
+      var it = cExtract(blk);
+      if (!it.t) {
+        var raw = cText(blk);
+        if (it.a) raw = raw.split(it.a).join(' ');
+        if (it.w) raw = raw.split(it.w).join(' ');
+        raw = raw.replace(/(^|\s)(like|reply|share|author|top fan|أعجبني|رد|ردّ|مشاركة|مؤلف)(?=\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
+        it.t = raw.slice(0, 600);
+      }
+      cPush(out, seen, it);
+    }
+    return out;
+  }
+  function cHasReplyWord(el) {
+    try { return cReplyNodes(el).length > 0; } catch (x) { return false; }
+  }
+
   // The post he is looking at on a page of several: the top-level article that covers the most of the
   // viewport, and only one that carries a reply control or a comment box. Size of text is not used - a
   // long post below the fold must not beat the short one on screen. Never throws, never clicks.
@@ -1432,7 +1479,7 @@
       } catch (x) {}
       if (v <= bv) continue;
       var ok = false;
-      try { ok = cHasReply(a); } catch (x) {}
+      try { ok = cHasReply(a) || cHasReplyWord(a); } catch (x) {}
       if (!ok) continue;
       bv = v; best = a;
     }
@@ -1476,7 +1523,7 @@
 
   function cComments(scope) {
     var tries = [
-      ['aria', cByAria], ['article', cByArticle], ['loose', cByLoose], ['data', cByData], ['shape', cByShape]
+      ['aria', cByAria], ['article', cByArticle], ['loose', cByLoose], ['data', cByData], ['shape', cByShape], ['text', cByText]
     ];
     var counts = [];
     for (var i = 0; i < tries.length; i++) {
@@ -1545,7 +1592,8 @@
   // deep the blocks nest, whether a block carries a label, whether it holds digits or a phone-shaped
   // run, and the longest text length. No comment text and no name ever leaves the page this way.
   function cProbe(scope) {
-    var out = { articles: 0, nested: 0, blocks: 0, total: 0, depth: 0, labels: 0, digits: 0, phone: 0, len: 0, artLen: 0, roles: '' };
+    var out = { articles: 0, nested: 0, blocks: 0, total: 0, depth: 0, labels: 0, digits: 0, phone: 0, len: 0, artLen: 0, roles: '',
+                scopeTag: '', scopeLen: 0, replyWords: 0, replyTags: '', artLens: '' };
     var roles = [];
     try {
       var arts = document.querySelectorAll('[role="article"]');
@@ -1563,8 +1611,30 @@
         if (at.length > out.artLen) out.artLen = at.length;
       }
     } catch (x) {}
+    // What the read scope really is, and whether the articles on the page hold any rendered text at all:
+    // lengths only, never a word.
     try {
-      out.total = cPostTotal();
+      out.scopeTag = (scope.tagName || '?').toLowerCase() + (scope.getAttribute && scope.getAttribute('role') ? '[' + scope.getAttribute('role') + ']' : '');
+      out.scopeLen = cText(scope).length;
+      var rn = cReplyNodes(scope), rt = [];
+      out.replyWords = rn.length;
+      for (var q = 0; q < rn.length && rt.length < 3; q++) {
+        var rg = '';
+        try { rg = rn[q].getAttribute('role') || ''; } catch (x) {}
+        var pg = '';
+        try { pg = rn[q].parentElement ? (rn[q].parentElement.tagName || '').toLowerCase() : ''; } catch (x) {}
+        rt.push((rn[q].tagName || '?').toLowerCase() + (rg ? '[' + rg + ']' : '') + '<' + pg);
+      }
+      out.replyTags = rt.join(',');
+      var al = [], top = document.querySelectorAll('[role="article"]');
+      for (var w = 0; w < top.length && al.length < 8; w++) {
+        try { if (top[w].parentElement && top[w].parentElement.closest('[role="article"]')) continue; } catch (x) {}
+        al.push(cText(top[w]).length);
+      }
+      out.artLens = al.join(',');
+    } catch (x) {}
+    try {
+      try { out.total = cTotalOf(scope); } catch (x) { out.total = 0; }
       var ds = scope.querySelectorAll('div');
       for (var j = 0; j < ds.length && j < 800; j++) {
         var d = ds[j], t = '';
@@ -1850,13 +1920,22 @@
     try {
       var sc = (AS && AS.scope) ? { el: AS.scope } : cScope();
       if (!sc.el) return 0;
-      var els = sc.el.querySelectorAll('[aria-label]');
+      return cTotalOf(sc.el);
+    } catch (x) {}
+    return 0;
+  }
+  // The counter of one given element. cProbe asks it about the scope it actually read: cPostTotal() on
+  // a page of several posts has no single scope and always said 0, which proved nothing.
+  function cTotalOf(el) {
+    try {
+      if (!el) return 0;
+      var els = el.querySelectorAll('[aria-label]');
       for (var i = 0; i < els.length && i < 120; i++) {
         var l = els[i].getAttribute('aria-label') || '';
         var m = l.match(/([\d.,]{1,9})\s*(comment|تعليق)/i);
         if (m) { var v = parseInt(m[1].replace(/[.,]/g, ''), 10); if (v > 0) return v; }
       }
-      var t = (sc.el.innerText || '').slice(0, 8000);
+      var t = (el.innerText || '').slice(0, 8000);
       var m2 = t.match(/([\d.,]{2,9})\s*(comments?|تعليق)/i);
       if (m2) { var v2 = parseInt(m2[1].replace(/[.,]/g, ''), 10); if (v2 > 0) return v2; }
     } catch (x) {}

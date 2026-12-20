@@ -20,7 +20,7 @@ function mk(arts, hasMain, path, vh) {
   };
   const loc = { pathname: path, search: '' };
   return new Function('document', 'location', 'window', block +
-    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope, cScopeBest: cScopeBest, cOnScreen: cOnScreen };')(doc, loc, { innerHeight: vh || 0 });
+    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope, cScopeBest: cScopeBest, cOnScreen: cOnScreen, cByText: cByText, cReplyNodes: cReplyNodes, cComments: cComments, cHasReplyWord: cHasReplyWord };')(doc, loc, { innerHeight: vh || 0 });
 }
 const f = mk([], false, '/');
 const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
@@ -131,6 +131,48 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
   check('a consent wall is recognised', mkState([art('')], 'Before you continue, accept all cookies to go on')().consent === 1);
   check('an ordinary page is not a consent wall', mkState([art(long)], 'البان عمر قليوب البلد')[1] === undefined &&
     mkState([art(long)], 'البان عمر قليوب البلد')().consent === 0);
+}
+// 1.13.8 (Claude's patch): comments found by the word "Reply" alone - no role=button, no aria-label.
+{
+  function N(tag, own, kids, attrs) {
+    const n = { tag: tag, tagName: tag.toUpperCase(), own: own || '', kids: kids || [], parentElement: null, attrs: attrs || {} };
+    n.kids.forEach((k) => { k.parentElement = n; });
+    Object.defineProperty(n, 'innerText', { get: () => n.own || n.kids.map((k) => k.innerText).join(' ') });
+    Object.defineProperty(n, 'children', { get: () => n.kids });
+    Object.defineProperty(n, 'firstElementChild', { get: () => n.kids[0] || null });
+    n.getAttribute = (a) => (a in n.attrs ? n.attrs[a] : null);
+    n.contains = (o) => { for (let x = o; x; x = x.parentElement) if (x === n) return true; return false; };
+    n.all = () => { const r = []; (function w(e) { e.kids.forEach((k) => { r.push(k); w(k); }); })(n); return r; };
+    n.querySelectorAll = (sel) => {
+      const tags = /^[a-z, ]+$/.test(sel) ? sel.split(',').map((x) => x.trim()) : null;
+      return tags ? n.all().filter((e) => tags.indexOf(e.tag) >= 0) : [];
+    };
+    return n;
+  }
+  const row = (name, text) => N('div', '', [N('span', name), N('div', text), N('span', '6w'), N('span', 'Like'), N('span', 'Reply')]);
+  const c1 = row('Gehan', 'السعر النهاردة 40 جنيه'), c2 = row('Omar', 'وعندنا 38 جنيه');
+  const post = N('div', '', [N('div', 'a post about milk prices today'), N('div', '', [c1, c2])]);
+  const fx = mk([], true, '/SomePage', 800);
+  const L = fx.cByText(post);
+  check('two comments are found by the Reply word alone', L.length === 2, String(L.length));
+  check('each comment keeps its own text, not its neighbour\'s', L[0].t.indexOf('40') >= 0 && L[0].t.indexOf('38') < 0, JSON.stringify(L.map((x) => x.t)));
+  const R = fx.cReplyNodes(post);
+  check('only the leaf carrying the word is a reply node', R.length === 2 && R[0].tag === 'span', String(R.length));
+  check('a comment that merely says reply is not a control', fx.cReplyNodes(N('div', '', [N('div', 'please reply to me soon')])).length === 0);
+  check('cComments falls through to the text strategy', fx.cComments(post).how === 'text', fx.cComments(post).how);
+  check('cOnScreen accepts an article whose Reply has no role', fx.cHasReplyWord(post) === true);
+
+  // The glue: textContent joins neighbours with no space ("LikeReply"), so a word-boundary test on the
+  // block fails while the leaf still says "Reply".
+  const glued = N('div', '', [N('span', 'Like'), N('span', 'Reply')]);
+  glued.textContent = 'LikeReply';
+  check('glued text does not hide the reply word', fx.cHasReplyWord(glued) === true);
+  const gluedRow = N('div', '', [N('span', 'Sam'), N('div', 'سعر 41 جنيه'), glued]);
+  const GL = fx.cByText(N('div', '', [gluedRow]));
+  check('a comment whose block text is glued is still read', GL.length === 1 && GL[0].t.indexOf('41') >= 0, JSON.stringify(GL.map((x) => x.t)));
+  // A plain div with no role and no label is a control too, as long as its own text is the word.
+  const plain = N('div', '', [N('span', 'Ali'), N('div', 'سعر 39'), N('div', 'Reply')]);
+  check('a plain div carrying Reply counts as a control', fx.cReplyNodes(plain).length === 1, String(fx.cReplyNodes(plain).length));
 }
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');

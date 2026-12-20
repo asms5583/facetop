@@ -30,9 +30,12 @@ object CollectJob {
     const val POST_TIME_MS = 12 * 60_000L
     const val LISTING_TIME_MS = 3 * 60_000L
 
-    /** How long a run waits for the page to paint before it starts anyway: 15 tries, 800 ms apart. */
-    const val WAIT_STEP_MS = 800L
-    const val WAIT_TRIES = 15
+    /**
+     * A short wait, and only for a document with no articles at all - a blank page that is still being
+     * built. 3 tries, 700 ms apart: about two seconds, not twelve.
+     */
+    const val WAIT_STEP_MS = 700L
+    const val WAIT_TRIES = 3
 
     /** How many steps and how long for the page the run is on. */
     fun scrollPlan(kind: String): Pair<Int, Long> =
