@@ -1140,6 +1140,14 @@ class MainActivity : Activity() {
     private var batchKind = ""
     /** Why the page was called that, as the page itself explained it. */
     private var batchWhy = ""
+    /** The post's own comment counter, when the page showed one. */
+    private var batchTotal = 0
+    /** How many times the run pressed "view more comments". */
+    private var batchClicks = 0
+    /** True when the clock, not the page, ended the scroll: the summary says how much of how many. */
+    private var batchTimeCapped = false
+    /** What the page looked like when a post read as zero comments. */
+    private var batchProbe = ""
     /** A page that never finishes must not leave a run hanging: each step gets its own ceiling. */
     private val batchWatch = Runnable { if (batchState.isNotEmpty()) batchStop("timeout") }
 
@@ -1647,6 +1655,10 @@ class MainActivity : Activity() {
         batchWhere = ""
         batchKind = ""
         batchWhy = ""
+        batchTotal = 0
+        batchClicks = 0
+        batchTimeCapped = false
+        batchProbe = ""
         batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
         Log.event(this, "batch-start id=" + launchId + " max=" + batchMax + " url=" + url.take(120))
         showBatchDialog()
@@ -1729,7 +1741,12 @@ class MainActivity : Activity() {
         if (batchState.isEmpty()) return
         batchState = "listing"
         armBatchWatch()
-        web.evaluateJavascript("(window.__fbcAutoScroll ? window.__fbcAutoScroll(" + CollectJob.SCROLL_STEPS + ") : 'nojs')") { r ->
+        // A post gets a long plan bounded by the clock; a page keeps its short one.
+        val plan = CollectJob.scrollPlan(batchKind)
+        val mode = if (batchKind == "post") "post" else "listing"
+        web.evaluateJavascript(
+            "(window.__fbcAutoScroll ? window.__fbcAutoScroll(" + plan.first + ",\"" + mode + "\"," + plan.second + ") : 'nojs')"
+        ) { r ->
             var stop = CollectJob.startFailure(r)
             // On a post the same refusal means "nothing to read here", not "no posts on this page".
             if (stop == "noposts" && batchKind == "post") stop = "nocomments"
@@ -1776,6 +1793,8 @@ class MainActivity : Activity() {
         when (CollectJob.onScroll(state, batchState == "listing")) {
             CollectJob.Next.STOP_CHALLENGE -> batchStop("challenge")
             CollectJob.Next.SCROLL_DONE -> {
+                batchTotal = CollectJob.reportedTotal(why)
+                batchClicks = CollectJob.reportedClicks(why)
                 // He opened a post: the post is already here. Looking for post links on it was what
                 // answered «ملقتش بوستات» over a thread full of comments.
                 if (batchKind == "post") {
@@ -1799,6 +1818,20 @@ class MainActivity : Activity() {
                         Log.event(this, "batch-links id=" + launchId + " n=" + batchQueue.size)
                         batchOpenNext()
                     }
+                }
+            }
+            // The clock ran out. What is loaded is still read before the run says how much of how many.
+            CollectJob.Next.STOP_TIME -> {
+                batchTotal = CollectJob.reportedTotal(why)
+                batchClicks = CollectJob.reportedClicks(why)
+                batchTimeCapped = true
+                if (batchKind == "post") {
+                    batchState = "post"
+                    batchSay("خلص الوقت - بقرا اللي اتحمّل…")
+                    armBatchWatch()
+                    web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(0) : 'nojs')", null)
+                } else {
+                    batchStop("timecap")
                 }
             }
             CollectJob.Next.STOP_NOSCROLL -> batchStop("noscroll")
@@ -1860,6 +1893,17 @@ class MainActivity : Activity() {
             }
         }
         if (o == null || o.has("error")) batchStopped = "error"
+        // When a post with hundreds of comments reads as zero, the numbers travel with it.
+        val probe = o?.optJSONObject("probe")
+        if (probe != null && added == 0) {
+            batchProbe = "الصفحة فيها " + probe.optInt("articles", 0) + " article (" +
+                probe.optInt("nested", 0) + " جوه بعض)، و" + probe.optInt("blocks", 0) +
+                " بلوك فيه رد، والعدّاد " + probe.optInt("total", 0) +
+                if (probe.optJSONArray("samples")?.length() ?: 0 > 0)
+                    " · أمثلة: " + (0 until Math.min(3, probe.optJSONArray("samples")!!.length()))
+                        .joinToString(" | ") { probe.optJSONArray("samples")!!.optString(it, "").take(30) }
+                else ""
+        }
         batchPosts++
         Log.event(this, "batch-post id=" + launchId + " n=" + added + " total=" + batchRows.size)
         batchOpenNext()
@@ -1893,7 +1937,9 @@ class MainActivity : Activity() {
                 .show()
             return
         }
-        if (batchRows.isNotEmpty()) exportRaw() else Toast.makeText(this, CollectJob.summary(batchPosts, 0, why, batchWhere), Toast.LENGTH_LONG).show()
+        if (batchRows.isNotEmpty()) exportRaw()
+        else Toast.makeText(this, CollectJob.summary(batchPosts, 0, why, batchWhere, batchTotal) +
+            (if (batchProbe.isEmpty()) "" else "\n" + batchProbe), Toast.LENGTH_LONG).show()
     }
 
     private fun batchFinish() {
@@ -1907,7 +1953,9 @@ class MainActivity : Activity() {
         if (batchRows.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("مفيش تعليقات")
-                .setMessage(CollectJob.summary(batchPosts, 0, if (batchKind == "post") "nocomments" else "noposts", batchWhere))
+                .setMessage(CollectJob.summary(batchPosts, 0,
+                    if (batchTimeCapped) "timecap" else if (batchKind == "post") "nocomments" else "noposts",
+                    batchWhere, batchTotal) + (if (batchProbe.isEmpty()) "" else "\n\n" + batchProbe))
                 .setPositiveButton("إغلاق", null)
                 .show()
             return
@@ -1928,7 +1976,7 @@ class MainActivity : Activity() {
             }
             AlertDialog.Builder(this)
                 .setTitle("خلصت")
-                .setMessage(CollectJob.summary(batchPosts, batchRows.size, batchStopped, batchWhere) +
+                .setMessage(CollectJob.summary(batchPosts, batchRows.size, batchStopped, batchWhere, batchTotal) +
                     "\n\nالملف فيه كل تعليق زي ما اتقري: لينك البوست، صاحب التعليق، التاريخ، النص - من غير أي فلترة.")
                 .setPositiveButton("ابعت الملف") { _, _ -> startActivity(Intent.createChooser(i, "ابعت ملف التعليقات")) }
                 .setNegativeButton("إغلاق", null)

@@ -19,8 +19,8 @@ function mk(arts, hasMain, path) {
     querySelector: (sel) => (sel === '[role="main"]' && hasMain ? { id: 'main' } : null),
   };
   const loc = { pathname: path, search: '' };
-  return new Function('document', 'location', block +
-    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope };')(doc, loc);
+  return new Function('document', 'location', 'window', block +
+    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope, cScopeBest: cScopeBest };')(doc, loc, {});
 }
 const f = mk([], false, '/');
 const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);

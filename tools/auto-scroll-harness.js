@@ -83,14 +83,16 @@ function make(opts) {
     cut('asStop') + '\n' + cut('asStep') + '\n' + cut('fbcAutoScroll') +
     '\nreturn { scroll: fbcAutoScroll, state: function () { return AS; }, kind: fbcKind };';
   const f = new Function('window', 'document', 'cScope', 'cComments', 'fbcHomePath', 'innerWidth', 'innerHeight',
-    'setTimeout', 'clearTimeout', 'WheelEvent', 'location', 'getComputedStyle', body);
+    'setTimeout', 'clearTimeout', 'WheelEvent', 'location', 'getComputedStyle', 'cScopeBest', 'cPostTotal', body);
   const api = f(win, doc, () => (o.nopost ? { error: 'nopost' }
-    : o.multi ? { error: 'multi', n: o.multi } : { el: {}, how: 'article1' }),
+    : o.multi ? { error: 'multi', n: o.multi } : { el: { id: 'scope' }, how: 'article1' }),
     () => ({ list: new Array(comments).fill({}) }), () => !!o.feed, 360, 735,
     (fn) => { timers.push(fn); return timers.length; }, () => {},
     function (type, init) { this.type = type; this.deltaY = init.deltaY; },
     { pathname: o.path || '/someone/posts/1', href: 'https://www.facebook.com/x' },
-    () => ({ overflowY: '' }));
+    () => ({ overflowY: '' }),
+    () => (o.nopost ? { error: 'nopost' } : { el: { id: 'scope' }, how: 'article1' }),
+    () => (o.total || 0));
   return { api, said, timers, win, doc, container, setLogin: (v) => { o.loginForm = v; },
     addComments: (n) => { comments += n; },
     step: () => { const t = timers.pop(); if (t) t(); } };
@@ -221,7 +223,7 @@ function make(opts) {
   m.api.scroll(20);
   m.step();
   const stepSay = m.said.filter((x) => x.indexOf('step:') === 0).pop();
-  check('a step reports the rung, the growth and the step count', /^step:\d+:window\+ h\+\d+ s\d+$/.test(stepSay),
+  check('a step reports the rung, the growth, the step count and the clicks', /^step:\d+:window\+ h\+\d+ s\d+ k\d+( t\d+)?$/.test(stepSay),
     stepSay);
 }
 
@@ -240,7 +242,6 @@ function make(opts) {
     m.said[m.said.length - 1]);
 }
 
-const failed = results.filter((r) => !r).length;
 
 // ---- a group is not a post (20 December: «ملقتش بوستات» on a group page) ----
 {
@@ -333,6 +334,39 @@ const failed = results.filter((r) => !r).length;
   check('a listing never clicks it', listBtn.clicks === 0, 'clicks=' + listBtn.clicks);
 }
 {
+  // A post of hundreds of comments (7:53 AM): one click per step, a budget that follows the count, a
+  // clock that ends the run, and a stop line that carries the post's own counter.
+  const btn = () => ({ innerText: 'View more comments', clicks: 0, click() { this.clicks++; } });
+  const b1 = btn();
+  const big = make({ path: '/permalink.php', articles: 2, comments: 500, total: 537, buttons: [b1] });
+  big.api.scroll(900, 'post', 600000);
+  for (let i = 0; i < 5; i++) { big.addComments(10); big.step(); }
+  // scroll() already runs the first step, so five more steps is six clicks - one each, never a burst.
+  check('a big post clicks once per step, never in a burst', b1.clicks === 6, 'clicks=' + b1.clicks);
+  check('the step line carries the clicks', / k6 t537$/.test(big.said.filter((x) => x.indexOf('step:') === 0).pop()),
+    big.said.filter((x) => x.indexOf('step:') === 0).pop());
+  check('and the post counter travels with it', / t537$/.test(big.said.filter((x) => x.indexOf('step:') === 0).pop()),
+    big.said.filter((x) => x.indexOf('step:') === 0).pop());
+
+  const b2 = btn();
+  const clock = make({ path: '/permalink.php', articles: 2, comments: 500, total: 537, buttons: [b2] });
+  clock.api.scroll(900, 'post', 1);
+  const t0 = Date.now();
+  while (Date.now() - t0 < 5) { /* let the clock pass the one-millisecond cap */ }
+  clock.step();
+  const capLine = clock.said[clock.said.length - 1];
+  check('the clock ends the run', capLine.indexOf('time:') === 0, capLine);
+  check('and the counter is in the closing line', / t537$/.test(capLine), capLine);
+
+  const b3 = btn();
+  const stall = make({ path: '/permalink.php', articles: 2, comments: 7, buttons: [b3] });
+  stall.api.scroll(900, 'post', 600000);
+  for (let i = 0; i < 5; i++) stall.step();  // the count never moves: three still steps and it stops
+  const stallLine = stall.said[stall.said.length - 1];
+  check('a post stops after three still steps', stallLine.indexOf('done:') === 0 && stallLine.indexOf('nomore') > 0,
+    stallLine);
+}
+{
   // The Discussion tab: navigation inside the group, never an action on a post.
   function tabMake(tabs) {
     const body = groupSrc + '\n' + cut('fbcGroupTab');
@@ -350,5 +384,6 @@ const failed = results.filter((r) => !r).length;
   check('the Arabic tab label works too', tabMake([ar]) === 'clicked' && ar.clicked === true);
 }
 
+const failed = results.filter((r) => !r).length;
 console.log('\n' + (results.length - failed) + '/' + results.length + ' passed');
 process.exit(failed ? 1 : 0);

@@ -134,4 +134,35 @@ class CollectJobTest {
         assertTrue(s.contains("مفيش تعليقات"))
         assertFalse(s.contains("بوستات"))
     }
+
+    @Test fun thePostCounterIsReadFromTheScrollLine() {
+        assertEquals(537, CollectJob.reportedTotal("nomore window h+120 k54 t537"))
+        assertEquals(537, CollectJob.reportedTotal("cap h+9 k0 t537"))
+        assertEquals(0, CollectJob.reportedTotal("nomore window h+0 k3 t0"))
+        assertEquals(0, CollectJob.reportedTotal(null))
+    }
+
+    @Test fun theClicksAreReadFromTheScrollLine() {
+        assertEquals(54, CollectJob.reportedClicks("nomore window h+120 k54 t537"))
+        assertEquals(0, CollectJob.reportedClicks("nomore window h+0 k0 t0"))
+    }
+
+    @Test fun aPostGetsALongerPlanThanAPage() {
+        val post = CollectJob.scrollPlan("post")
+        val page = CollectJob.scrollPlan("listing")
+        assertTrue(post.first > page.first)
+        assertTrue(post.second > page.second)
+    }
+
+    @Test fun theTimeCapSaysHowMuchOfHowMany() {
+        assertTrue(CollectJob.summary(1, 420, "timecap", "", 537).contains("420"))
+        assertTrue(CollectJob.summary(1, 420, "timecap", "", 537).contains("537"))
+        assertTrue(CollectJob.summary(1, 420, "timecap").contains("420"))
+        assertTrue(CollectJob.summary(1, 420, "done", "", 537).contains("537"))
+    }
+
+    @Test fun aClockStopIsItsOwnState() {
+        assertEquals(CollectJob.Next.STOP_TIME, CollectJob.onScroll("time", false))
+        assertEquals(CollectJob.Next.STOP_TIME, CollectJob.onScroll("time", true))
+    }
 }

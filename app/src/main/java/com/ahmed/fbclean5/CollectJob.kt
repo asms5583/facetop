@@ -22,6 +22,30 @@ object CollectJob {
     /** Slow scroll on the listing: 60 steps at 1.5 s is a minute and a half, then it stops anyway. */
     const val SCROLL_STEPS = 60
 
+    /**
+     * A post with hundreds of comments needs hundreds of steps, so its ceiling is the wall clock rather
+     * than a step count: twelve minutes, one click per step, and it stops by itself when the count holds.
+     */
+    const val POST_SCROLL_STEPS = 900
+    const val POST_TIME_MS = 12 * 60_000L
+    const val LISTING_TIME_MS = 3 * 60_000L
+
+    /** How many steps and how long for the page the run is on. */
+    fun scrollPlan(kind: String): Pair<Int, Long> =
+        if (kind == "post") Pair(POST_SCROLL_STEPS, POST_TIME_MS) else Pair(SCROLL_STEPS, LISTING_TIME_MS)
+
+    /** The post's own comment counter, read from the scroll's closing line (`t537`), 0 when unknown. */
+    fun reportedTotal(reason: String?): Int {
+        val m = Regex("(?:^|\\s)t(\\d+)").find(reason ?: "") ?: return 0
+        return m.groupValues[1].toIntOrNull() ?: 0
+    }
+
+    /** The clicks the run spent on "view more comments" (`k57`), 0 when unknown. */
+    fun reportedClicks(reason: String?): Int {
+        val m = Regex("(?:^|\\s)k(\\d+)").find(reason ?: "") ?: return 0
+        return m.groupValues[1].toIntOrNull() ?: 0
+    }
+
     fun clampPosts(n: Int): Int = n.coerceIn(MIN_POSTS, MAX_POSTS)
 
     /**
@@ -65,13 +89,15 @@ object CollectJob {
     fun pauseMs(roll: Double): Long = 40_000L + (roll.coerceIn(0.0, 1.0) * 50_000.0).toLong()
 
     /** What the job does with a state the page reported from its scroll. */
-    enum class Next { SCROLL_DONE, STOP_CHALLENGE, STOP_NOSCROLL, STOP_LOGIN, STEP, IGNORE }
+    enum class Next { SCROLL_DONE, STOP_CHALLENGE, STOP_NOSCROLL, STOP_LOGIN, STOP_TIME, STEP, IGNORE }
 
     fun onScroll(state: String, isListing: Boolean): Next = when {
         state == "challenge" -> Next.STOP_CHALLENGE
         // Nothing moved the page after three tries: the run says so instead of sitting there silent.
         state == "noscroll" -> Next.STOP_NOSCROLL
         state == "login" -> Next.STOP_LOGIN
+        // The clock ran out: what was loaded is still read, then the run says how much of how many.
+        state == "time" -> Next.STOP_TIME
         (state == "done" || state == "stopped") && isListing -> Next.SCROLL_DONE
         state == "step" || state == "start" -> Next.STEP
         else -> Next.IGNORE
@@ -101,7 +127,12 @@ object CollectJob {
     }
 
     /** A one-line summary of a run, for the dialog that ends it. */
-    fun summary(posts: Int, comments: Int, stopped: String, where: String = ""): String = when (stopped) {
+    fun summary(posts: Int, comments: Int, stopped: String, where: String = "", total: Int = 0): String = when (stopped) {
+        "timecap" -> if (total > 0) "خلص الوقت: جمّعت $comments تعليق من $total."
+            else "خلص الوقت: جمّعت $comments تعليق."
+        "done" -> if (posts == 1 && total > 0) "خلصت: $comments تعليق من $total على البوست ده."
+            else if (posts == 1) "خلصت: $comments تعليق على البوست ده."
+            else "خلصت: $posts بوست و $comments تعليق."
         "challenge" -> "وقفت: فيسبوك طالب تحقق أو حذّر. اتبعت $posts بوست و $comments تعليق قبل ما أقف."
         "him" -> "وقفت زي ما طلبت. $posts بوست و $comments تعليق."
         "noposts" -> if (where.isEmpty()) "ملقتش بوستات أفتحها على الصفحة دي."

@@ -1293,7 +1293,14 @@
   }
   function cHasReply(el) {
     var bs = el.querySelectorAll('[role="button"], [aria-label]');
-    for (var i = 0; i < bs.length && i < 40; i++) { if (cIsReplyText(cText(bs[i]))) return true; }
+    for (var i = 0; i < bs.length && i < 40; i++) {
+      if (cIsReplyText(cText(bs[i]))) return true;
+      // An icon-only control has no text at all: its label is the only word there is.
+      try {
+        var l = bs[i].getAttribute('aria-label') || '';
+        if (l && cIsReplyText(l)) return true;
+      } catch (x) {}
+    }
     return false;
   }
   function cPush(list, seen, it) {
@@ -1383,9 +1390,62 @@
     }
     return out;
   }
+  // A big photo post is one enormous article with the comments in their own container, and none of the
+  // four strategies found a "Reply" it recognised there. This one looks for any block that carries a
+  // reply word - in its text or in a label - and takes the deepest blocks first.
+  function cByLoose(scope) {
+    var out = [], seen = {}, cands = [];
+    var ds = scope.querySelectorAll('div');
+    for (var i = 0; i < ds.length && i < 1200; i++) {
+      var d = ds[i], t = '';
+      try { t = d.textContent || ''; } catch (x) {}
+      if (t.length < 10 || t.length > 2000) continue;
+      var ok = false;
+      try { ok = /(^|\s)(reply|رد|ردّ)(\s|$)/i.test(t); } catch (x) {}
+      if (!ok && !cHasReply(d)) continue;
+      cands.push(d);
+    }
+    cands.sort(function (x, y) { return (x.textContent || '').length - (y.textContent || '').length; });
+    for (var k = 0; k < cands.length && out.length < 400; k++) {
+      var it = cExtract(cands[k]);
+      if (!it.a) continue;
+      cPush(out, seen, it);
+    }
+    return out;
+  }
+
+  // Every scope worth trying, the first that yields comments wins: the post's own article, the biggest
+  // article on the page, then the whole main column. "First one with more than zero" is the rule he
+  // asked for, and the one that won is named in the result.
+  function cScopeBest() {
+    var cands = [], i;
+    var sc = cScope();
+    if (sc.el) cands.push([sc.el, sc.how]);
+    try {
+      var arts = document.querySelectorAll('[role="article"]'), big = null, bl = 0;
+      for (i = 0; i < arts.length; i++) {
+        var l = (arts[i].innerText || '').length;
+        if (l > bl) { bl = l; big = arts[i]; }
+      }
+      if (big && big !== sc.el) cands.push([big, 'biggest-article']);
+    } catch (x) {}
+    try {
+      var m = document.querySelector('[role="main"]');
+      if (m && m !== sc.el) cands.push([m, 'main']);
+    } catch (x) {}
+    var best = null;
+    for (i = 0; i < cands.length; i++) {
+      var r = cComments(cands[i][0]);
+      if (r.list.length > 0) return { el: cands[i][0], how: cands[i][1], n: r.list.length, counts: r.counts };
+      if (!best) best = { el: cands[i][0], how: cands[i][1], n: 0, counts: r.counts };
+    }
+    return best || { error: sc.error || 'nopost' };
+  }
+  window.__fbcScopeBest = cScopeBest;
+
   function cComments(scope) {
     var tries = [
-      ['aria', cByAria], ['article', cByArticle], ['data', cByData], ['shape', cByShape]
+      ['aria', cByAria], ['article', cByArticle], ['loose', cByLoose], ['data', cByData], ['shape', cByShape]
     ];
     var counts = [];
     for (var i = 0; i < tries.length; i++) {
@@ -1420,6 +1480,36 @@
     }
     return out;
   }
+  // The numbers that say whether the scope was wrong: articles, nested articles, reply blocks, and the
+  // first three short texts found - text only, never an author.
+  function cProbe(scope) {
+    var out = { articles: 0, nested: 0, blocks: 0, scope: '', total: 0, samples: [] };
+    try {
+      var arts = document.querySelectorAll('[role="article"]');
+      out.articles = arts.length;
+      for (var i = 0; i < arts.length; i++) {
+        try { if (arts[i].parentElement && arts[i].parentElement.closest('[role="article"]')) out.nested++; } catch (x) {}
+      }
+    } catch (x) {}
+    try {
+      out.total = cPostTotal();
+      out.scope = (scope === document.querySelector('[role="main"]')) ? 'main' : 'article';
+      var ds = scope.querySelectorAll('div');
+      for (var j = 0; j < ds.length && j < 800; j++) {
+        var d = ds[j], t = '';
+        try { t = d.textContent || ''; } catch (x) {}
+        if (t.length < 10 || t.length > 2000) continue;
+        if (!cHasReply(d) && !/(^|\s)(reply|رد|ردّ)(\s|$)/i.test(t)) continue;
+        out.blocks++;
+        if (out.samples.length < 3) {
+          var x2 = cText(d);
+          if (x2.length >= 12) out.samples.push(x2.slice(0, 40));
+        }
+      }
+    } catch (x) {}
+    return out;
+  }
+
   function cMore() {
     var bs = document.querySelectorAll('[role="button"], div[role="button"], span[role="button"]');
     for (var i = 0; i < bs.length && i < 400; i++) {
@@ -1439,7 +1529,7 @@
     if (CDONE) return 'busy';
     CDONE = 1;
     var clicks = Math.max(0, Math.min(8, +maxClicks || 0));
-    var sc = cScope();
+    var sc = cScopeBest();
     if (sc.error) { CDONE = 0; cReport({ error: sc.error, tops: sc.n || 0 }); return sc.error; }
     var scope = sc.el;
     if (!scope) { CDONE = 0; cReport({ error: 'nopost' }); return 'nopost'; }
@@ -1468,10 +1558,13 @@
       } catch (x) {}
       var pr = cPrices(list);
       var diag = list.length ? [] : cDiag(scope);
+      // When a post with hundreds of comments reads as zero, the reason has to travel with the result:
+      // how many articles there were, how many reply blocks, and what the blocks actually said.
+      var probe = list.length ? null : cProbe(scope);
       CLAST = r.how + ' ' + r.counts;
       CDONE = 0;
       cReport({ post: post.slice(0, 300), n: list.length, clicks: n, how: r.how, counts: r.counts,
-                scope: sc.how, comments: list, prices: pr, diag: diag });
+                scope: sc.how, comments: list, prices: pr, diag: diag, probe: probe });
     }
     step();
     return 'go';
@@ -1485,7 +1578,7 @@
   //
   // And the moment the page looks like a verification or a warning, it stops and says so: no retry,
   // no second attempt. That is the one rule that matters more than finishing the list.
-  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '', how: '', dead: 0, h0: 0, mode: 'post', more: 0 };
+  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '', how: '', dead: 0, h0: 0, mode: 'post', more: 0, t0: 0, tmax: 0, stallMax: 4, scope: null };
   var CHAL = /(تحقق من هويتك|تأكيد هويتك|تأكد من هويتك|التحقق من هويتك|نشاط غير معتاد|نشاط مريب|حسابك محظور|تم تقييد حسابك|تم إيقاف حسابك|أدخل الرمز|رمز التحقق|confirm your identity|verify your identity|security check|suspicious activity|unusual activity|temporarily blocked|we suspended|account restricted|enter the code|two-factor)/i;
   function asChallenge() {
     try {
@@ -1590,9 +1683,11 @@
       // On a listing (a page, a group) what grows is the number of posts; inside one post it is the
       // number of comments. Counting the wrong one would end the run on its first quiet step.
       if (AS.mode === 'listing') return document.querySelectorAll('[role="article"]').length;
-      var sc = cScope();
-      if (!sc.el) return 0;
-      return cComments(sc.el).list.length;
+      // The scope is decided once per run, by the same rule the collector uses, and then reused: a post
+      // whose comments live outside its own article still counts.
+      if (!AS.scope) { var b = cScopeBest(); AS.scope = b.el || null; }
+      if (!AS.scope) return 0;
+      return cComments(AS.scope).list.length;
     } catch (x) { return 0; }
   }
   // ---- where the page actually scrolls (his 20 December report: «مش عارف يعمل اسكرول») ----
@@ -1666,6 +1761,26 @@
     return false;
   }
 
+  // The number under the post - «537» beside the comment icon. Best effort: it is what lets the closing
+  // summary say "collected X of Y" instead of only X.
+  function cPostTotal() {
+    try {
+      var sc = (AS && AS.scope) ? { el: AS.scope } : cScope();
+      if (!sc.el) return 0;
+      var els = sc.el.querySelectorAll('[aria-label]');
+      for (var i = 0; i < els.length && i < 120; i++) {
+        var l = els[i].getAttribute('aria-label') || '';
+        var m = l.match(/([\d.,]{1,9})\s*(comment|تعليق)/i);
+        if (m) { var v = parseInt(m[1].replace(/[.,]/g, ''), 10); if (v > 0) return v; }
+      }
+      var t = (sc.el.innerText || '').slice(0, 8000);
+      var m2 = t.match(/([\d.,]{2,9})\s*(comments?|تعليق)/i);
+      if (m2) { var v2 = parseInt(m2[1].replace(/[.,]/g, ''), 10); if (v2 > 0) return v2; }
+    } catch (x) {}
+    return 0;
+  }
+  window.__fbcTotal = cPostTotal;
+
   function asTry(el, step) {
     var before = asPos(el);
     try {
@@ -1736,26 +1851,34 @@
     if (ch) { asStop('challenge', ch); return; }
     var lg = asLogin();
     if (lg) { asStop('login', lg); return; }
-    // Inside a post the comments are behind Facebook's own «عرض المزيد من التعليقات»: one click per
-    // step, capped, and only in post mode. On a listing nothing is clicked at all.
-    if (AS.mode === 'post' && AS.more < 80 && asMore()) AS.more++;
+    // A post of five hundred comments is behind hundreds of clicks on Facebook's own «عرض المزيد من
+    // التعليقات». The budget follows the comments on screen - three clicks per comment, so it grows as
+    // they load and stops when they stop - and it is one click per step, never a burst. On a listing
+    // nothing is clicked at all.
+    if (AS.mode === 'post') {
+      var budget = Math.min(1500, Math.max(40, 3 * asCount()));
+      if (AS.more < budget && asMore()) AS.more++;
+    }
     var n = asCount();
+    var tail = ' h+' + Math.max(0, asH(window) - AS.h0) + ' k' + AS.more + ' t' + cPostTotal();
+    if (AS.tmax && Date.now() - AS.t0 > AS.tmax) { asStop('time', 'cap' + tail); return; }
     if (n > AS.last) { AS.last = n; AS.stall = 0; } else { AS.stall++; }
-    if (AS.stall >= 4) { asStop('done', 'nomore ' + AS.how + ' h+' + Math.max(0, asH(window) - AS.h0)); return; }
-    if (AS.steps >= AS.max) { asStop('done', 'max ' + AS.how + ' h+' + Math.max(0, asH(window) - AS.h0)); return; }
+    if (AS.stall >= AS.stallMax) { asStop('done', 'nomore ' + AS.how + tail); return; }
+    if (AS.steps >= AS.max) { asStop('done', 'max ' + AS.how + tail); return; }
     var moved = asScrollOnce();
     AS.steps++;
     if (!moved) AS.dead++; else AS.dead = 0;
     // The dialog gets the truth every step: which rung moved the page, how far the document has grown,
     // and whether the last attempt moved anything at all.
-    asSay('step', n, (AS.how || '?') + (moved ? '+' : '-') + ' h+' + Math.max(0, asH(window) - AS.h0) + ' s' + AS.steps);
+    asSay('step', n, (AS.how || '?') + (moved ? '+' : '-') + ' h+' + Math.max(0, asH(window) - AS.h0) +
+      ' s' + AS.steps + ' k' + AS.more + (AS.mode === 'post' ? ' t' + cPostTotal() : ''));
     if (AS.dead >= 3) { asStop('noscroll', 'tried window,container,into,wheel h+' + Math.max(0, asH(window) - AS.h0)); return; }
     AS.timer = setTimeout(asStep, 1500);
   }
   // [mode] is 'listing' (a page or a group: posts grow) or 'post' (one post: comments grow). Without
   // it the page decides. A listing needs no single post, which is what made a group page answer
   // «ملقتش بوستات»: it has several posts, so cScope said 'multi' and the run refused before scrolling.
-  function fbcAutoScroll(maxSteps, mode) {
+  function fbcAutoScroll(maxSteps, mode, timeMs) {
     if (AS.on) return 'busy';
     if (asLogin()) return 'login';
     // The home feed is still refused: a run collects one page's or one group's posts, never the feed.
@@ -1772,7 +1895,10 @@
       AS.why = fbcKind().kind;
     }
     AS.on = 1; AS.steps = 0; AS.max = Math.max(1, Math.min(200, +maxSteps || 60));
-    AS.mode = m; AS.last = -1; AS.stall = 0; AS.how = ''; AS.dead = 0; AS.h0 = asH(window); AS.more = 0;
+    AS.mode = m; AS.last = -1; AS.stall = 0; AS.how = ''; AS.dead = 0; AS.h0 = asH(window); AS.more = 0; AS.scope = null;
+    // A post is given the wall clock it needs and a stall rule of three; a listing keeps its short run.
+    AS.t0 = Date.now(); AS.tmax = Math.max(0, +timeMs || 0);
+    AS.stallMax = (m === 'post') ? 3 : 4;
     asSay('start', asCount(), AS.why);
     asStep();
     return 'go';
