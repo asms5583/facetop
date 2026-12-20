@@ -1414,6 +1414,32 @@
     return out;
   }
 
+  // The post he is looking at on a page of several: the top-level article that covers the most of the
+  // viewport, and only one that carries a reply control or a comment box. Size of text is not used - a
+  // long post below the fold must not beat the short one on screen. Never throws, never clicks.
+  function cOnScreen() {
+    var arts = [], best = null, bv = 0, i;
+    try { arts = document.querySelectorAll('[role="article"]'); } catch (x) {}
+    var vh = 0;
+    try { vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0; } catch (x) {}
+    for (i = 0; i < arts.length; i++) {
+      var a = arts[i];
+      try { if (a.parentElement && a.parentElement.closest('[role="article"]')) continue; } catch (x) {}
+      var v = 1;
+      try {
+        var r = a.getBoundingClientRect();
+        v = vh ? Math.min(r.bottom, vh) - Math.max(r.top, 0) : (r.bottom - r.top);
+      } catch (x) {}
+      if (v <= bv) continue;
+      var ok = false;
+      try { ok = cHasReply(a); } catch (x) {}
+      if (!ok) continue;
+      bv = v; best = a;
+    }
+    return best;
+  }
+  window.__fbcOnScreen = cOnScreen;
+
   // Every scope worth trying, the first that yields comments wins: the post's own article, the biggest
   // article on the page, then the whole main column. "First one with more than zero" is the rule he
   // asked for, and the one that won is named in the result.
@@ -1421,13 +1447,18 @@
     var cands = [], i;
     var sc = cScope();
     if (sc.el) cands.push([sc.el, sc.how]);
+    else {
+      // No single scope, but a page of several posts: the one on screen is the one to read.
+      var os = cOnScreen();
+      if (os) cands.push([os, 'on-screen']);
+    }
     try {
       var arts = document.querySelectorAll('[role="article"]'), big = null, bl = 0;
       for (i = 0; i < arts.length; i++) {
         var l = (arts[i].innerText || '').length;
         if (l > bl) { bl = l; big = arts[i]; }
       }
-      if (big && big !== sc.el) cands.push([big, 'biggest-article']);
+      if (big && big !== sc.el && !(cands[0] && cands[0][0] === big)) cands.push([big, 'biggest-article']);
     } catch (x) {}
     try {
       var m = document.querySelector('[role="main"]');
@@ -1482,8 +1513,12 @@
   }
   // The numbers that say whether the scope was wrong: articles, nested articles, reply blocks, and the
   // first three short texts found - text only, never an author.
+  // The numbers that say whether the scope was wrong, and nothing a person wrote: article counts, how
+  // deep the blocks nest, whether a block carries a label, whether it holds digits or a phone-shaped
+  // run, and the longest text length. No comment text and no name ever leaves the page this way.
   function cProbe(scope) {
-    var out = { articles: 0, nested: 0, blocks: 0, scope: '', total: 0, samples: [] };
+    var out = { articles: 0, nested: 0, blocks: 0, total: 0, depth: 0, labels: 0, digits: 0, phone: 0, len: 0, roles: '' };
+    var roles = [];
     try {
       var arts = document.querySelectorAll('[role="article"]');
       out.articles = arts.length;
@@ -1493,19 +1528,30 @@
     } catch (x) {}
     try {
       out.total = cPostTotal();
-      out.scope = (scope === document.querySelector('[role="main"]')) ? 'main' : 'article';
       var ds = scope.querySelectorAll('div');
       for (var j = 0; j < ds.length && j < 800; j++) {
         var d = ds[j], t = '';
         try { t = d.textContent || ''; } catch (x) {}
         if (t.length < 10 || t.length > 2000) continue;
-        if (!cHasReply(d) && !/(^|\s)(reply|رد|ردّ)(\s|$)/i.test(t)) continue;
+        var labelled = false;
+        try { labelled = d.hasAttribute('aria-label'); } catch (x) {}
+        if (!cHasReply(d) && !labelled && !/(^|\s)(reply|رد|ردّ)(\s|$)/i.test(t)) continue;
         out.blocks++;
-        if (out.samples.length < 3) {
-          var x2 = cText(d);
-          if (x2.length >= 12) out.samples.push(x2.slice(0, 40));
+        if (t.length > out.len) out.len = t.length;
+        if (labelled) out.labels++;
+        if (/\d/.test(t)) out.digits++;
+        if (/\d[\d\s\-]{6,}\d/.test(t)) out.phone++;
+        var dep = 0, par = d.parentElement;
+        while (par && dep < 8) { dep++; par = par.parentElement; }
+        if (dep > out.depth) out.depth = dep;
+        if (roles.length < 3) {
+          var tg = (d.tagName || 'div').toLowerCase();
+          var rl = '';
+          try { rl = d.getAttribute('role') || ''; } catch (x) {}
+          roles.push(tg + (rl ? '[' + rl + ']' : ''));
         }
       }
+      out.roles = roles.join(',');
     } catch (x) {}
     return out;
   }
@@ -1913,6 +1959,39 @@
 
   // The permalinks of the posts currently on a page, in order, up to [max]. The timestamp of a post is
   // a link to the post itself; that is what is read, never a "like" or a profile link.
+  // A post's own permalink. Video posts are the ones that broke this: /reel/ and /watch were not in the
+  // pattern, so a page of videos yielded no posts at all. And on this build the timestamp link is
+  // href="#" until it is hovered - the anchor still carries data-ft with the post id, so the permalink
+  // is built from that rather than dropping the post.
+  var CLINK = /(\/posts\/|story_fbid=|\/permalink\.php|\/permalink\/|\/videos?\/|\/reel\/|\/watch\/?|\/photo\/|\/photo\.php|\/share\/)/;
+  function cPostUrl(a) {
+    var pick = '';
+    try {
+      var as = a.querySelectorAll('a[href]');
+      for (var j = 0; j < as.length && j < 30; j++) {
+        var h = as[j].getAttribute('href') || '';
+        if (!h || h === '#' || h.indexOf('javascript:') === 0) continue;
+        if (!CLINK.test(h)) continue;
+        pick = h;
+        if (/\/posts\/|story_fbid=/.test(h)) break;
+      }
+    } catch (x) {}
+    if (pick) return pick;
+    try {
+      var fs = a.querySelectorAll('[data-ft]');
+      for (var k = 0; k < fs.length && k < 12; k++) {
+        var raw = (fs[k].getAttribute('data-ft') || '').replace(/&quot;/g, '"');
+        var pm = raw.match(/"top_level_post_id":"?(\d+)/);
+        if (!pm) continue;
+        var om = raw.match(/"content_owner_id_new":"?(\d+)/) || raw.match(/"page_id":"?(\d+)/);
+        return om ? ('https://www.facebook.com/' + om[1] + '/posts/' + pm[1])
+                  : ('https://www.facebook.com/permalink.php?story_fbid=' + pm[1]);
+      }
+    } catch (x) {}
+    return '';
+  }
+  window.__fbcPostUrl = cPostUrl;
+
   function fbcPostLinks(max) {
     var out = [], seen = {};
     var lim = Math.max(1, Math.min(8, +max || 4));
@@ -1943,13 +2022,10 @@
       for (var i = 0; i < arts.length && out.length < lim; i++) {
         var a = arts[i];
         try { if (a.parentElement && a.parentElement.closest('[role="article"]')) continue; } catch (x) {}
-        var as = a.querySelectorAll('a[href]'), pick = '';
-        for (var j = 0; j < as.length && j < 24; j++) {
-          var h = as[j].getAttribute('href') || '';
-          if (!/(\/posts\/|story_fbid=|\/permalink\.php|\/videos?\/|\/photo\/|\/share\/)/.test(h)) continue;
-          if (/\/photo\//.test(h) && /\/posts\//.test(pick)) break;
-          pick = h;
-          if (/\/posts\//.test(h)) break;
+        var pick = cPostUrl(a);
+        if (!pick) {
+          // Last resort: one article on a post URL is the post itself.
+          try { if (arts.length === 1 && CPOSTPATH.test(location.pathname + (location.search || ''))) pick = location.href; } catch (x) {}
         }
         if (!pick) continue;
         try { pick = new URL(pick, location.href).href; } catch (x) {}

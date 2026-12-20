@@ -1148,6 +1148,8 @@ class MainActivity : Activity() {
     private var batchTimeCapped = false
     /** What the page looked like when a post read as zero comments. */
     private var batchProbe = ""
+    /** How many post links the listing produced. */
+    private var batchLinks = 0
     /** A page that never finishes must not leave a run hanging: each step gets its own ceiling. */
     private val batchWatch = Runnable { if (batchState.isNotEmpty()) batchStop("timeout") }
 
@@ -1659,6 +1661,7 @@ class MainActivity : Activity() {
         batchClicks = 0
         batchTimeCapped = false
         batchProbe = ""
+        batchLinks = 0
         batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
         Log.event(this, "batch-start id=" + launchId + " max=" + batchMax + " url=" + url.take(120))
         showBatchDialog()
@@ -1755,6 +1758,12 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Which path ran, why, and what it found - the line that makes the next failure self-explaining. */
+    private fun pathLine(): String =
+        "المسار: " + (if (batchKind.isEmpty()) "?" else batchKind) +
+            " (" + (if (batchWhy.isEmpty()) "-" else batchWhy) + ")" +
+            " · لينكات بوستات: " + batchLinks
+
     private fun showBatchDialog() {
         try { batchDlg?.dismiss() } catch (_: Exception) {}
         batchDlg = AlertDialog.Builder(this)
@@ -1815,7 +1824,18 @@ class MainActivity : Activity() {
                             val u = arr.optString(i, "")
                             if (u.isNotEmpty()) batchQueue.add(u)
                         }
-                        Log.event(this, "batch-links id=" + launchId + " n=" + batchQueue.size)
+                        batchLinks = batchQueue.size
+                        Log.event(this, "batch-links id=" + launchId + " n=" + batchLinks +
+                            " kind=" + batchKind + " why=" + batchWhy)
+                        // No permalink found, but the page may still have a post on screen with its
+                        // comments: read it where it stands instead of answering "no posts".
+                        if (batchQueue.isEmpty() && batchPosts == 0) {
+                            batchState = "post"
+                            batchSay("مالقيتش لينكات بوستات - بقرا البوست اللي على الشاشة…")
+                            armBatchWatch()
+                            web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(0) : 'nojs')", null)
+                            return@runOnUiThread
+                        }
                         batchOpenNext()
                     }
                 }
@@ -1893,16 +1913,19 @@ class MainActivity : Activity() {
             }
         }
         if (o == null || o.has("error")) batchStopped = "error"
-        // When a post with hundreds of comments reads as zero, the numbers travel with it.
+        // When a post with hundreds of comments reads as zero, the shape of the page travels with it -
+        // counts and flags only, never a word a person wrote.
         val probe = o?.optJSONObject("probe")
         if (probe != null && added == 0) {
-            batchProbe = "الصفحة فيها " + probe.optInt("articles", 0) + " article (" +
-                probe.optInt("nested", 0) + " جوه بعض)، و" + probe.optInt("blocks", 0) +
-                " بلوك فيه رد، والعدّاد " + probe.optInt("total", 0) +
-                if (probe.optJSONArray("samples")?.length() ?: 0 > 0)
-                    " · أمثلة: " + (0 until Math.min(3, probe.optJSONArray("samples")!!.length()))
-                        .joinToString(" | ") { probe.optJSONArray("samples")!!.optString(it, "").take(30) }
-                else ""
+            batchProbe = "شكل الصفحة: " + probe.optInt("articles", 0) + " article (" +
+                probe.optInt("nested", 0) + " جوه بعض) · بلوكات رد: " + probe.optInt("blocks", 0) +
+                " · أعمق تداخل: " + probe.optInt("depth", 0) +
+                " · فيها label: " + probe.optInt("labels", 0) +
+                " · فيها أرقام: " + probe.optInt("digits", 0) +
+                " · شكل رقم تليفون: " + probe.optInt("phone", 0) +
+                " · أطول نص: " + probe.optInt("len", 0) + " حرف" +
+                " · عدّاد البوست: " + probe.optInt("total", 0) +
+                (if (probe.optString("roles", "").isEmpty()) "" else " · " + probe.optString("roles", ""))
         }
         batchPosts++
         Log.event(this, "batch-post id=" + launchId + " n=" + added + " total=" + batchRows.size)
@@ -1926,7 +1949,8 @@ class MainActivity : Activity() {
         try { web.evaluateJavascript("window.__fbcAutoScrollStop&&window.__fbcAutoScrollStop()", null) } catch (_: Exception) {}
         try { batchDlg?.dismiss() } catch (_: Exception) {}
         batchDlg = null
-        Log.event(this, "batch-stop id=" + launchId + " why=" + why + " posts=" + batchPosts + " rows=" + batchRows.size)
+        Log.event(this, "batch-stop id=" + launchId + " why=" + why + " posts=" + batchPosts +
+            " rows=" + batchRows.size + " kind=" + batchKind + " whyKind=" + batchWhy + " links=" + batchLinks)
         if (why == "challenge") {
             AlertDialog.Builder(this)
                 .setTitle("وقفت")
@@ -1939,7 +1963,7 @@ class MainActivity : Activity() {
         }
         if (batchRows.isNotEmpty()) exportRaw()
         else Toast.makeText(this, CollectJob.summary(batchPosts, 0, why, batchWhere, batchTotal) +
-            (if (batchProbe.isEmpty()) "" else "\n" + batchProbe), Toast.LENGTH_LONG).show()
+            "\n" + pathLine() + (if (batchProbe.isEmpty()) "" else "\n" + batchProbe), Toast.LENGTH_LONG).show()
     }
 
     private fun batchFinish() {
@@ -1949,13 +1973,15 @@ class MainActivity : Activity() {
         disarmBatchWatch()
         try { batchDlg?.dismiss() } catch (_: Exception) {}
         batchDlg = null
-        Log.event(this, "batch-done id=" + launchId + " posts=" + batchPosts + " rows=" + batchRows.size)
+        Log.event(this, "batch-done id=" + launchId + " posts=" + batchPosts + " rows=" + batchRows.size +
+            " kind=" + batchKind + " whyKind=" + batchWhy + " links=" + batchLinks)
         if (batchRows.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("مفيش تعليقات")
                 .setMessage(CollectJob.summary(batchPosts, 0,
                     if (batchTimeCapped) "timecap" else if (batchKind == "post") "nocomments" else "noposts",
-                    batchWhere, batchTotal) + (if (batchProbe.isEmpty()) "" else "\n\n" + batchProbe))
+                    batchWhere, batchTotal) + "\n\n" + pathLine() +
+                    (if (batchProbe.isEmpty()) "" else "\n\n" + batchProbe))
                 .setPositiveButton("إغلاق", null)
                 .show()
             return

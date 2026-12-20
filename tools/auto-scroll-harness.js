@@ -23,7 +23,7 @@ function varLine(name) {
   return src.slice(at, src.indexOf('\n', at));
 }
 const groupSrc = varLine('GTAB') + '\n' + varLine('GPRIV');
-const postSrc = varLine('CPOSTPATH') + '\n' + varLine('CMORE');
+const postSrc = varLine('CPOSTPATH') + '\n' + varLine('CMORE') + '\n' + varLine('CLINK');
 
 const results = [];
 function check(name, ok, detail) {
@@ -178,7 +178,7 @@ function make(opts) {
     ] : []),
     href: 'https://www.facebook.com/',
   };
-  const body = cut('fbcPostLinks') + '\nreturn fbcPostLinks;';
+  const body = postSrc + '\n' + cut('cPostUrl') + '\n' + cut('fbcPostLinks') + '\nreturn fbcPostLinks;';
   const factory = new Function('document', 'location', 'URL', body);
   const f = factory(doc, { href: 'https://www.facebook.com/' }, URL);
   const links = f(4);
@@ -287,7 +287,7 @@ function make(opts) {
     querySelector: () => null,
     href: 'https://www.facebook.com/groups/77',
   };
-  const body = cut('fbcPostLinks') + '\nreturn fbcPostLinks;';
+  const body = postSrc + '\n' + cut('cPostUrl') + '\n' + cut('fbcPostLinks') + '\nreturn fbcPostLinks;';
   const f = new Function('document', 'location', 'URL', body)(doc, { href: 'https://www.facebook.com/groups/77' }, URL);
   const got = f(5);
   check('a group falls back to its main column for posts', got.length >= 1, JSON.stringify(got));
@@ -365,6 +365,40 @@ function make(opts) {
   const stallLine = stall.said[stall.said.length - 1];
   check('a post stops after three still steps', stallLine.indexOf('done:') === 0 && stallLine.indexOf('nomore') > 0,
     stallLine);
+}
+{
+  // A page of video posts (2:09 PM: the run found no posts at all on a page of videos). /reel/ and
+  // /watch were not in the pattern, and a timestamp link is href="#" until it is hovered.
+  const vlink = (h) => ({ getAttribute: () => h });
+  const vart = (hrefs) => ({ parentElement: null, querySelectorAll: (sel) => (sel === 'a[href]' ? hrefs.map(vlink) : []) });
+  const vdoc = (arts) => ({
+    querySelectorAll: (sel) => (/\[role="feed"\]/.test(sel) ? arts : []),
+    querySelector: () => null,
+    href: 'https://www.facebook.com/pages/alban',
+  });
+  const mkLinks = (arts) => new Function('document', 'location', 'URL',
+    postSrc + '\n' + cut('cPostUrl') + '\n' + cut('fbcPostLinks') + '\nreturn fbcPostLinks;')(
+    vdoc(arts), { href: 'https://www.facebook.com/pages/alban', pathname: '/pages/alban', search: '' }, URL)(4);
+  const reels = mkLinks([vart(['/reel/111222']), vart(['/watch/?v=333444'])]);
+  check('a reel is a post', reels.some((u) => u.indexOf('/reel/111222') > 0), JSON.stringify(reels));
+  check('a watch link is a post', reels.some((u) => u.indexOf('v=333444') > 0), JSON.stringify(reels));
+
+  // The timestamp anchor is href="#" and carries data-ft instead: the permalink is built from it.
+  const dash = {
+    parentElement: null,
+    querySelectorAll: (sel) => (sel === 'a[href]'
+      ? [{ getAttribute: () => '#' }]
+      : [{ getAttribute: (a) => (a === 'data-ft' ? '{"top_level_post_id":"555","content_owner_id_new":"777"}' : null) }]),
+  };
+  const built = mkLinks([dash]);
+  check('a href="#" post is not dropped', built.length === 1, JSON.stringify(built));
+  check('its permalink is built from data-ft', built[0] === 'https://www.facebook.com/777/posts/555', built[0]);
+  const bare = { parentElement: null, querySelectorAll: (sel) => (sel === 'a[href]'
+    ? [{ getAttribute: () => '#' }] : [{ getAttribute: () => '{"top_level_post_id":"999"}' }]) };
+  const built2 = mkLinks([bare]);
+  check('with no owner it becomes a permalink.php', built2[0] === 'https://www.facebook.com/permalink.php?story_fbid=999', built2[0]);
+  const none = mkLinks([{ parentElement: null, querySelectorAll: () => [] }]);
+  check('a post with no link at all is skipped', none.length === 0, JSON.stringify(none));
 }
 {
   // The Discussion tab: navigation inside the group, never an action on a post.

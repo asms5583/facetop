@@ -3,7 +3,7 @@
 // checks the number, the unit and the region against comments written the way his feed writes them.
 const fs = require('fs');
 const src = fs.readFileSync(process.env.CLEAN_JS || (__dirname + '/../app/src/main/assets/clean.js'), 'utf8');
-const start = src.indexOf('  var C_REPLY = ');
+const start = src.indexOf('  function cText(el)');
 const end = src.indexOf('  function cMore()');
 if (start < 0 || end < 0) throw new Error('block markers not found');
 const block = src.slice(start, end);
@@ -13,14 +13,14 @@ function check(name, ok, detail) {
   results.push(ok);
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' :: ' + detail : ''));
 }
-function mk(arts, hasMain, path) {
+function mk(arts, hasMain, path, vh) {
   const doc = {
     querySelectorAll: (sel) => (sel === '[role="article"]' ? arts : []),
     querySelector: (sel) => (sel === '[role="main"]' && hasMain ? { id: 'main' } : null),
   };
   const loc = { pathname: path, search: '' };
   return new Function('document', 'location', 'window', block +
-    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope, cScopeBest: cScopeBest };')(doc, loc, {});
+    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope, cScopeBest: cScopeBest, cOnScreen: cOnScreen };')(doc, loc, { innerHeight: vh || 0 });
 }
 const f = mk([], false, '/');
 const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
@@ -97,6 +97,24 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
   const none = mk([], true, '/');
   const sc4 = none.cScope();
   check('no post and no post URL refuses', sc4.error === 'nopost', JSON.stringify(sc4.error));
+}
+// A page feed with several posts: the one on screen is the one read in place.
+{
+  const btn = (txt) => ({ innerText: txt, textContent: txt, getAttribute: () => '' });
+  const art = (top, bottom, reply) => ({
+    id: top, parentElement: null,
+    getBoundingClientRect: () => ({ top: top, bottom: bottom, height: bottom - top }),
+    querySelectorAll: () => (reply ? [btn('Reply')] : []),
+  });
+  const below = art(900, 1500, true), low = art(500, 1100, true), shown = art(-100, 500, true), noCtl = art(0, 600, false);
+  const f1 = mk([below, shown], true, '/SomePage', 800);
+  check('on a page feed the article on screen is picked', f1.cOnScreen() === shown, String(f1.cOnScreen() && f1.cOnScreen().id));
+  const f2 = mk([noCtl, low], true, '/SomePage', 800);
+  check('an article without a comment control is never picked', f2.cOnScreen() === low);
+  check('an article wholly below the viewport is not on screen', mk([below], true, '/SomePage', 800).cOnScreen() === null);
+  const f3 = mk([noCtl], true, '/SomePage', 800);
+  check('nothing with comments on screen gives nothing', f3.cOnScreen() === null);
+  check('the strict scope still refuses a page of several posts', f1.cScope().error === 'multi');
 }
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');
