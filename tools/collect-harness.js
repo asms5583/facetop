@@ -116,6 +116,22 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
   check('nothing with comments on screen gives nothing', f3.cOnScreen() === null);
   check('the strict scope still refuses a page of several posts', f1.cScope().error === 'multi');
 }
+// What the document looks like when the run starts: empty shells behind a slow paint or a consent wall.
+{
+  const body = (txt) => ({ innerText: txt });
+  const art = (txt) => ({ innerText: txt, parentElement: null, querySelectorAll: () => [] });
+  const mkState = (arts, bodyText) => new Function('document', 'location', 'window',
+    block + '\nreturn cPageState;')(
+    { querySelectorAll: (sel) => (sel === '[role="article"]' ? arts : []), querySelector: () => null, body: body(bodyText || '') },
+    { pathname: '/SomePage', search: '' }, { innerHeight: 800 });
+  const long = 'x'.repeat(300);
+  check('a painted article makes the page ready', mkState([art(long)], '')().ready === 1);
+  check('empty shells are not ready', mkState([art(''), art('')], '')().ready === 0);
+  check('the longest article is measured', mkState([art('x'.repeat(120)), art('x'.repeat(40))], '')().maxLen === 120);
+  check('a consent wall is recognised', mkState([art('')], 'Before you continue, accept all cookies to go on')().consent === 1);
+  check('an ordinary page is not a consent wall', mkState([art(long)], 'البان عمر قليوب البلد')[1] === undefined &&
+    mkState([art(long)], 'البان عمر قليوب البلد')().consent === 0);
+}
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');
 process.exit(passed === results.length ? 0 : 1);

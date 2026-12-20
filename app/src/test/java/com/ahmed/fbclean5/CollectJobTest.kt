@@ -165,4 +165,16 @@ class CollectJobTest {
         assertEquals(CollectJob.Next.STOP_TIME, CollectJob.onScroll("time", false))
         assertEquals(CollectJob.Next.STOP_TIME, CollectJob.onScroll("time", true))
     }
+
+    @Test fun aConsentWallHasItsOwnMessage() {
+        val s = CollectJob.summary(0, 0, "consent")
+        assertTrue(s.contains("موافقة"))
+        assertFalse(s.contains("ملقتش"))
+    }
+
+    @Test fun theWaitHasACeiling() {
+        assertTrue(CollectJob.WAIT_TRIES > 0)
+        assertTrue(CollectJob.WAIT_STEP_MS > 0)
+        assertTrue(CollectJob.WAIT_TRIES * CollectJob.WAIT_STEP_MS <= 30_000L)
+    }
 }

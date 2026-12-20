@@ -1513,17 +1513,54 @@
   }
   // The numbers that say whether the scope was wrong: articles, nested articles, reply blocks, and the
   // first three short texts found - text only, never an author.
+  // What the document looks like right now: how much text its articles actually hold, whether any of
+  // them has a reply control, and whether a consent wall is in front of them. A WebView can hand over a
+  // document whose articles are still empty shells, and every strategy then finds nothing - correctly.
+  function cPageState() {
+    var st = { articles: 0, maxLen: 0, reply: 0, bodyLen: 0, consent: 0, ready: 0 };
+    try {
+      var arts = document.querySelectorAll('[role="article"]');
+      st.articles = arts.length;
+      for (var i = 0; i < arts.length; i++) {
+        var t = '';
+        try { t = arts[i].innerText || ''; } catch (x) {}
+        if (t.length > st.maxLen) st.maxLen = t.length;
+        var r = false;
+        try { r = cHasReply(arts[i]); } catch (x) {}
+        if (r) st.reply++;
+      }
+    } catch (x) {}
+    try { st.bodyLen = (document.body && document.body.innerText || '').length; } catch (x) {}
+    try {
+      var ct = ((document.body && document.body.innerText) || '').slice(0, 4000);
+      if (/(accept all|allow all cookies|accept cookies|قبول الكل|السماح بكل|قبول الكوكيز|قبول ملفات تعريف)/i.test(ct)) st.consent = 1;
+      if (document.querySelector('[data-testid="cookie-policy-manage-dialog"]')) st.consent = 1;
+    } catch (x) {}
+    st.ready = (st.maxLen >= 200 || st.reply > 0) ? 1 : 0;
+    return st;
+  }
+  window.__fbcReady = cPageState;
+
   // The numbers that say whether the scope was wrong, and nothing a person wrote: article counts, how
   // deep the blocks nest, whether a block carries a label, whether it holds digits or a phone-shaped
   // run, and the longest text length. No comment text and no name ever leaves the page this way.
   function cProbe(scope) {
-    var out = { articles: 0, nested: 0, blocks: 0, total: 0, depth: 0, labels: 0, digits: 0, phone: 0, len: 0, roles: '' };
+    var out = { articles: 0, nested: 0, blocks: 0, total: 0, depth: 0, labels: 0, digits: 0, phone: 0, len: 0, artLen: 0, roles: '' };
     var roles = [];
     try {
       var arts = document.querySelectorAll('[role="article"]');
       out.articles = arts.length;
       for (var i = 0; i < arts.length; i++) {
         try { if (arts[i].parentElement && arts[i].parentElement.closest('[role="article"]')) out.nested++; } catch (x) {}
+      }
+    } catch (x) {}
+    try {
+      // The article text itself, so "zero characters" can never again mean "no candidate blocks".
+      var all = document.querySelectorAll('[role="article"]');
+      for (var q = 0; q < all.length; q++) {
+        var at = '';
+        try { at = all[q].innerText || ''; } catch (x) {}
+        if (at.length > out.artLen) out.artLen = at.length;
       }
     } catch (x) {}
     try {
@@ -1537,7 +1574,7 @@
         try { labelled = d.hasAttribute('aria-label'); } catch (x) {}
         if (!cHasReply(d) && !labelled && !/(^|\s)(reply|رد|ردّ)(\s|$)/i.test(t)) continue;
         out.blocks++;
-        if (t.length > out.len) out.len = t.length;
+        if (t.length > out.len) out.len = t.length;   // longest candidate block
         if (labelled) out.labels++;
         if (/\d/.test(t)) out.digits++;
         if (/\d[\d\s\-]{6,}\d/.test(t)) out.phone++;

@@ -1150,6 +1150,10 @@ class MainActivity : Activity() {
     private var batchProbe = ""
     /** How many post links the listing produced. */
     private var batchLinks = 0
+    /** How long the run waited for the page to paint, in milliseconds. */
+    private var batchWaitMs = 0L
+    /** The longest article text seen when the run began: 0 means the document was still empty shells. */
+    private var batchStartLen = -1
     /** A page that never finishes must not leave a run hanging: each step gets its own ceiling. */
     private val batchWatch = Runnable { if (batchState.isNotEmpty()) batchStop("timeout") }
 
@@ -1662,6 +1666,8 @@ class MainActivity : Activity() {
         batchTimeCapped = false
         batchProbe = ""
         batchLinks = 0
+        batchWaitMs = 0L
+        batchStartLen = -1
         batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
         Log.event(this, "batch-start id=" + launchId + " max=" + batchMax + " url=" + url.take(120))
         showBatchDialog()
@@ -1696,7 +1702,54 @@ class MainActivity : Activity() {
      * the scroll start. Selecting the Discussion tab is navigation inside the same group, not an action
      * on anyone's post; nothing is posted, liked or joined either way.
      */
+    /**
+     * A WebView can hand over a document whose articles are still empty shells: every strategy then
+     * finds nothing, correctly, and the run answers "no posts" about a page that plainly has them. So
+     * the page is given a moment to become real - an article with text or a reply control - with a
+     * ceiling, and the wait is shown instead of running silently.
+     */
     private fun startScrollHere() {
+        if (batchState.isEmpty()) return
+        batchState = "listing"
+        armBatchWatch()
+        waitForPage(0)
+    }
+
+    private fun waitForPage(attempt: Int) {
+        if (batchState.isEmpty()) return
+        armBatchWatch()
+        web.evaluateJavascript(
+            "(function(){try{return JSON.stringify(window.__fbcReady?window.__fbcReady():{});}catch(e){return '{}';}})()"
+        ) { r ->
+            val o = try {
+                org.json.JSONObject(org.json.JSONTokener(r ?: "{}").nextValue().toString())
+            } catch (e: Exception) { org.json.JSONObject() }
+            val ready = o.optInt("ready", 0) == 1
+            val consent = o.optInt("consent", 0) == 1
+            val maxLen = o.optInt("maxLen", 0)
+            runOnUiThread {
+                if (batchState.isEmpty()) return@runOnUiThread
+                if (batchStartLen < 0) batchStartLen = maxLen
+                // A consent or cookie wall has empty shells behind it: say so, do not scroll it.
+                if (consent) { batchStop("consent"); return@runOnUiThread }
+                if (ready || attempt >= CollectJob.WAIT_TRIES) {
+                    batchWaitMs = attempt * CollectJob.WAIT_STEP_MS
+                    Log.event(this, "batch-ready id=" + launchId + " attempt=" + attempt +
+                        " ready=" + ready + " maxLen=" + maxLen + " startLen=" + batchStartLen +
+                        " articles=" + o.optInt("articles", 0) + " reply=" + o.optInt("reply", 0) +
+                        " body=" + o.optInt("bodyLen", 0))
+                    if (!ready) batchSay("الصفحة لسه فاضية - بجرّب أقراها زي ما هي…")
+                    beginScroll()
+                    return@runOnUiThread
+                }
+                batchSay("مستني الصفحة تتحمّل… (" + ((attempt + 1) * CollectJob.WAIT_STEP_MS / 1000) +
+                    " ثانية · أطول نص " + maxLen + " حرف)")
+                web.postDelayed({ waitForPage(attempt + 1) }, CollectJob.WAIT_STEP_MS)
+            }
+        }
+    }
+
+    private fun beginScroll() {
         if (batchState.isEmpty()) return
         batchState = "listing"
         armBatchWatch()
@@ -1762,7 +1815,9 @@ class MainActivity : Activity() {
     private fun pathLine(): String =
         "المسار: " + (if (batchKind.isEmpty()) "?" else batchKind) +
             " (" + (if (batchWhy.isEmpty()) "-" else batchWhy) + ")" +
-            " · لينكات بوستات: " + batchLinks
+            " · لينكات بوستات: " + batchLinks +
+            " · استنيت " + (batchWaitMs / 1000) + " ث" +
+            " · نص وقت البدء: " + (if (batchStartLen < 0) "?" else batchStartLen.toString()) + " حرف"
 
     private fun showBatchDialog() {
         try { batchDlg?.dismiss() } catch (_: Exception) {}
@@ -1923,7 +1978,8 @@ class MainActivity : Activity() {
                 " · فيها label: " + probe.optInt("labels", 0) +
                 " · فيها أرقام: " + probe.optInt("digits", 0) +
                 " · شكل رقم تليفون: " + probe.optInt("phone", 0) +
-                " · أطول نص: " + probe.optInt("len", 0) + " حرف" +
+                " · أطول بلوك: " + probe.optInt("len", 0) + " حرف" +
+                " · أطول article: " + probe.optInt("artLen", 0) + " حرف" +
                 " · عدّاد البوست: " + probe.optInt("total", 0) +
                 (if (probe.optString("roles", "").isEmpty()) "" else " · " + probe.optString("roles", ""))
         }

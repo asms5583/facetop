@@ -30,6 +30,10 @@ object CollectJob {
     const val POST_TIME_MS = 12 * 60_000L
     const val LISTING_TIME_MS = 3 * 60_000L
 
+    /** How long a run waits for the page to paint before it starts anyway: 15 tries, 800 ms apart. */
+    const val WAIT_STEP_MS = 800L
+    const val WAIT_TRIES = 15
+
     /** How many steps and how long for the page the run is on. */
     fun scrollPlan(kind: String): Pair<Int, Long> =
         if (kind == "post") Pair(POST_SCROLL_STEPS, POST_TIME_MS) else Pair(SCROLL_STEPS, LISTING_TIME_MS)
@@ -139,6 +143,7 @@ object CollectJob {
             else "ملقتش بوستات أفتحها في " + where + ". لو الجروب مقفول أو بوستاته في قسم تاني، افتح تبويب النقاش وشوفها ظاهرة، وبعدين جرّب تاني."
         "nocomments" -> "مفيش تعليقات على البوست ده."
         "private" -> "الجروب ده مقفول أو خاص، فمش شايف بوستاته. لو انت عضو فيه، افتحه وشوف البوستات ظاهرة، وبعدين جرّب تاني."
+        "consent" -> "فيسبوك عارض شاشة موافقة (كوكيز أو شروط)، والصفحة اللي وراها فاضية. اقبلها مرة واحدة، وبعدين جرّب تاني."
         "nojs" -> "الصفحة لسه بتحمّل. استنى ثانية وجرّب تاني."
         "timeout" -> "الصفحة خدت وقت طويل، فوقفت. $posts بوست و $comments تعليق."
         "left" -> "الصفحة خرجت من فيسبوك، فوقفت. $posts بوست و $comments تعليق."
