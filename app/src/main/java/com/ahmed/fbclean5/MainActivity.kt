@@ -1138,6 +1138,8 @@ class MainActivity : Activity() {
     private var batchWhere = ""
     /** group, feed, post or other - what the page said it was. A post is read where it stands. */
     private var batchKind = ""
+    /** Why the page was called that, as the page itself explained it. */
+    private var batchWhy = ""
     /** A page that never finishes must not leave a run hanging: each step gets its own ceiling. */
     private val batchWatch = Runnable { if (batchState.isNotEmpty()) batchStop("timeout") }
 
@@ -1644,6 +1646,7 @@ class MainActivity : Activity() {
         batchPosts = 0
         batchWhere = ""
         batchKind = ""
+        batchWhy = ""
         batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
         Log.event(this, "batch-start id=" + launchId + " max=" + batchMax + " url=" + url.take(120))
         showBatchDialog()
@@ -1690,12 +1693,24 @@ class MainActivity : Activity() {
             } catch (e: Exception) { org.json.JSONObject() }
             val kind = o.optString("kind", "")
             val name = o.optString("name", "")
+            val why = o.optString("why", "")
             runOnUiThread {
                 if (batchState.isEmpty()) return@runOnUiThread
                 batchKind = kind
+                batchWhy = why
+                val label = when (kind) {
+                    "group" -> if (name.isEmpty()) "جروب" else "جروب: " + name
+                    "post" -> "بوست"
+                    "feed" -> "الفيد الرئيسي"
+                    "listing" -> "صفحة"
+                    else -> "صفحة"
+                }
+                if (kind == "group") batchWhere = label
+                // The dialog says what the page looked like and why, so a run that reads the wrong thing
+                // can be told apart from one that is simply slow.
+                batchSay(label + " (" + (if (why.isEmpty()) kind else why) + ")" +
+                    if (kind == "group") " — بختار تبويب النقاش…" else " — بسكرول…")
                 if (kind == "group") {
-                    batchWhere = if (name.isEmpty()) "جروب" else "جروب: " + name
-                    batchSay(batchWhere + " — بختار تبويب النقاش…")
                     web.evaluateJavascript("(window.__fbcGroupTab ? window.__fbcGroupTab() : 'none')") { _ ->
                         runOnUiThread {
                             if (batchState.isEmpty()) return@runOnUiThread
@@ -1715,8 +1730,11 @@ class MainActivity : Activity() {
         batchState = "listing"
         armBatchWatch()
         web.evaluateJavascript("(window.__fbcAutoScroll ? window.__fbcAutoScroll(" + CollectJob.SCROLL_STEPS + ") : 'nojs')") { r ->
-            val stop = CollectJob.startFailure(r)
-            if (stop != null) runOnUiThread { if (batchState.isNotEmpty()) batchStop(stop) }
+            var stop = CollectJob.startFailure(r)
+            // On a post the same refusal means "nothing to read here", not "no posts on this page".
+            if (stop == "noposts" && batchKind == "post") stop = "nocomments"
+            val why = stop
+            if (why != null) runOnUiThread { if (batchState.isNotEmpty()) batchStop(why) }
         }
     }
 
@@ -1792,9 +1810,9 @@ class MainActivity : Activity() {
             CollectJob.Next.STEP -> batchSay(
                 when {
                     batchState != "listing" -> "بيحمّل تعليقات… (" + n + " تعليق ظاهر · سكرول: " + why + ")"
-                    batchKind == "post" -> "بسكرول في التعليقات… (" + n + " تعليق ظاهر · " + why + ")"
-                    else -> "بسكرول" + (if (batchWhere.isEmpty()) "" else " في " + batchWhere) +
-                        "… (" + n + " بوست ظاهر · " + why + ")"
+                    batchKind == "post" -> "بسكرول في التعليقات (" + batchWhy + ")… (" + n + " تعليق ظاهر · " + why + ")"
+                    else -> "بسكرول في " + (if (batchWhere.isEmpty()) "الصفحة" else batchWhere) +
+                        " (" + batchWhy + ")… (" + n + " بوست ظاهر · " + why + ")"
                 }
             )
             CollectJob.Next.IGNORE -> {}

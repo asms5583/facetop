@@ -23,7 +23,7 @@ function varLine(name) {
   return src.slice(at, src.indexOf('\n', at));
 }
 const groupSrc = varLine('GTAB') + '\n' + varLine('GPRIV');
-const postSrc = varLine('CPOSTPATH') + '\n' + varLine('CPOSTUI') + '\n' + varLine('CMORE');
+const postSrc = varLine('CPOSTPATH') + '\n' + varLine('CMORE');
 
 const results = [];
 function check(name, ok, detail) {
@@ -84,7 +84,8 @@ function make(opts) {
     '\nreturn { scroll: fbcAutoScroll, state: function () { return AS; }, kind: fbcKind };';
   const f = new Function('window', 'document', 'cScope', 'cComments', 'fbcHomePath', 'innerWidth', 'innerHeight',
     'setTimeout', 'clearTimeout', 'WheelEvent', 'location', 'getComputedStyle', body);
-  const api = f(win, doc, () => (o.nopost ? { error: 'nopost' } : { el: {}, how: 'article1' }),
+  const api = f(win, doc, () => (o.nopost ? { error: 'nopost' }
+    : o.multi ? { error: 'multi', n: o.multi } : { el: {}, how: 'article1' }),
     () => ({ list: new Array(comments).fill({}) }), () => !!o.feed, 360, 735,
     (fn) => { timers.push(fn); return timers.length; }, () => {},
     function (type, init) { this.type = type; this.deltaY = init.deltaY; },
@@ -303,8 +304,18 @@ const failed = results.filter((r) => !r).length;
     permalink.said[0] === 'start:6:article1', permalink.said[0]);
   const story = make({ path: '/photo.php', articles: 3, comments: 2 });
   check('a photo permalink is a post too', story.api.kind().kind === 'post');
-  const uiOnly = make({ path: '/pages/something', articles: 3, text: 'View more comments · اكتب تعليقاً' });
-  check('the comment controls make it a post even without a permalink', uiOnly.api.kind().kind === 'post');
+  // The regression he hit: a page listing carries the same "view more comments" and "write a comment"
+  // words a post does. They must never be what turns a page into a post.
+  const uiOnly = make({ path: '/pages/something', articles: 3, nopost: true,
+    text: 'View more comments · اكتب تعليقاً' });
+  check('comment words alone do not make a page a post', uiOnly.api.kind().kind !== 'post',
+    JSON.stringify(uiOnly.api.kind()));
+  const eight = make({ path: '/pages/alban', multi: 8, articles: 8, text: 'Posts · View more comments' });
+  check('his page of eight posts stays a listing', eight.api.kind().kind === 'listing',
+    JSON.stringify(eight.api.kind()));
+  check('and it says why in the diagnosis', eight.api.kind().why === 'listing:multi 8', eight.api.kind().why);
+  check('and it scrolls its eight posts', eight.api.scroll(20) === 'go' && eight.said[0] === 'start:8:listing',
+    eight.said[0]);
   const plainPage = make({ path: '/pages/something', articles: 5, nopost: true, text: 'البان عمر قليوب البلد · Posts' });
   check('an ordinary page stays a listing', plainPage.api.kind().kind !== 'post', JSON.stringify(plainPage.api.kind()));
 }

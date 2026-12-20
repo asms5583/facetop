@@ -1508,35 +1508,38 @@
   // An open post is not a page listing: its permalink, or the comment controls under it, say so before
   // any scope is computed. «مفيش تعليقات — ملقتش بوستات» came from treating this page as a listing.
   // `/photo` only when it is a photo permalink, so a page's photos tab stays a listing.
+  // An open post is not a page listing, and the URL is what says so: its permalink. A page listing
+  // carries the same comment boxes and "view more comments" labels a post does, so those words are
+  // never the reason to call a page a post - they turned a page of eight posts into "no posts".
   var CPOSTPATH = /(story_fbid|\/posts\/|\/permalink|\/photo(?:\.php|\/|$)|\/videos?\/|\/reel\/|\/watch)/i;
-  var CPOSTUI = /(view more comments|view \d+ more comments|see more comments|view previous comments|view more replies|write a comment|comment as|اكتب تعليق|عرض المزيد من التعليقات|عرض التعليقات السابقة|عرض المزيد من الردود)/i;
   function fbcPostView() {
     try {
-      if (CPOSTPATH.test(location.pathname + (location.search || ''))) return true;
-    } catch (x) {}
-    try {
-      var m = document.querySelector('[role="main"]');
-      if (m && CPOSTUI.test((m.innerText || '').slice(0, 6000))) return true;
-    } catch (x) {}
-    return false;
+      return CPOSTPATH.test(location.pathname + (location.search || ''));
+    } catch (x) { return false; }
   }
   window.__fbcPostView = fbcPostView;
+  // [why] is what he sees in the dialog: which signal decided, and - on a listing - how many posts were
+  // found. A run that says "listing:multi 3" can be told apart from one that thinks it is a post.
   function fbcKind() {
-    var kind = 'other', name = '';
+    var kind = 'other', name = '', why = '';
     try {
       if (/^\/groups\//.test(location.pathname)) {
-        kind = 'group';
+        kind = 'group'; why = 'url:groups';
         try {
           var h = document.querySelector('h1');
           if (h) name = (h.innerText || h.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
         } catch (x) {}
       } else if (fbcHomePath()) {
-        kind = 'feed';
-      } else if (fbcPostView() || cScope().el) {
-        kind = 'post';
+        kind = 'feed'; why = 'url:home';
+      } else if (fbcPostView()) {
+        kind = 'post'; why = 'url:post';
+      } else {
+        var sc = cScope();
+        if (sc.el) { kind = 'post'; why = 'scope:' + sc.how; }
+        else { kind = 'listing'; why = 'listing:' + (sc.error || 'none') + (sc.n ? ' ' + sc.n : ''); }
       }
-    } catch (x) {}
-    return { kind: kind, name: name };
+    } catch (x) { why = 'err'; }
+    return { kind: kind, name: name, why: why };
   }
   window.__fbcKind = fbcKind;
   // The Discussion tab, when the group page opened on another one. A tab is navigation, not an action
