@@ -594,9 +594,9 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun player(on: Boolean, why: String) {
             runOnUiThread {
+                // Recorded only: the button is always there now, so this is evidence for the report,
+                // not something that changes the screen.
                 fabWhy = (if (on) "on:" else "off:") + why
-                try { fabView?.visibility = if (on) View.VISIBLE else View.GONE } catch (_: Exception) {}
-                if (on) Log.event(this@MainActivity, "fab-on " + why)
             }
         }
 
@@ -665,17 +665,17 @@ class MainActivity : Activity() {
             background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
             setOnClickListener { showMenu(false) }
         }
-        // «مفيش أي شريط تحكم عايم»: nothing floats over the feed, a photo or a text. The button exists
-        // only while a video he opened is on screen (clean.js tells us through FBC.player); everywhere
-        // else the same menu is one Back press away (see onBackPressed).
-        fab.visibility = View.GONE
-        val lp = android.widget.FrameLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt(), android.view.Gravity.BOTTOM or android.view.Gravity.START)
-        // «ابعده» - lift it clear of the bar, not perched on it. The bottom of a feed post carries two
-        // rows: Facebook's comment composer (about 56 dp) and the like/comment/share row above it
-        // (about 48 dp). 120 dp clears both with a gap of its own, which is what makes the button read
-        // as separate rather than as part of the bar, and it keeps the same corner at the same size.
-        // 14 dp was inside the composer row, which is where he was pressing it by accident.
-        lp.setMargins((8 * d).toInt(), 0, 0, (menuLiftDp(d, 0) * d).toInt())
+        // «٣ نقط ثابتة على الجنب الشمال، في مكان واحد» (20 December): the button is always there, on
+        // the left edge, level with the middle of the screen, and it never moves - not with the page,
+        // not when Facebook's bars come and go. It is the app's own door and it stays put.
+        fab.visibility = View.VISIBLE
+        val lp = android.widget.FrameLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt(),
+            android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL)
+        // A fixed inset from the left edge, and nothing else: the button is not tied to what Facebook
+        // docks at the bottom any more, so nothing about the page can move it.
+        lp.setMargins((6 * d).toInt(), 0, 0, 0)
+        menuSrc = "left"
+        menuInsetDp = 6
         fabLp = lp
         frame.addView(fab, lp)
         setContentView(root)
@@ -907,10 +907,6 @@ class MainActivity : Activity() {
                 loadingNow = true
                 hideError()
                 cleanInjected = false
-                // A new document has no player of his on it yet, so the corner button starts hidden
-                // and the page reports again when it has one. That is what stops a button that was
-                // shown on the page before from surviving a navigation.
-                try { fabView?.visibility = View.GONE } catch (_: Exception) {}
                 fabWhy = "nav"
                 if (url != null) { lastUrl = url; pageKey = keyOf(url) }
                 // harvest.js is not injected here: at onPageStarted the document is empty, so there is
@@ -1142,6 +1138,8 @@ class MainActivity : Activity() {
     private val batchWatch = Runnable { if (batchState.isNotEmpty()) batchStop("timeout") }
 
     private var fabLp: android.widget.FrameLayout.LayoutParams? = null
+    /** The menu that is open, so Back can close it instead of leaving the page. */
+    private var menuDlg: AlertDialog? = null
     private var menuInsetDp = 120
     private var menuSrc = "composer"
 
@@ -1169,17 +1167,15 @@ class MainActivity : Activity() {
                 }
             }
         if (withExit) b.setNegativeButton("خروج من التطبيق") { _, _ -> finish() }
-        b.show()
+        val d = b.create()
+        d.setOnDismissListener { if (menuDlg === d) menuDlg = null }
+        menuDlg = d
+        d.show()
     }
 
     private fun placeMenu() {
-        val v = fabView ?: return
-        val lp = fabLp ?: return
-        val d = resources.displayMetrics.density
-        val want = (menuLiftDp(d, chromeH) * d).toInt()
-        if (lp.bottomMargin == want) return
-        lp.bottomMargin = want
-        v.layoutParams = lp
+        // The button sits at a fixed place on the left edge now: what Facebook docks at the bottom no
+        // longer moves it, which is what «مش بيتحرك مع الصفحة» asked for.
     }
     private val reqN = AtomicInteger(0)
     private val otherHosts = Collections.synchronizedSet(LinkedHashSet<String>())
@@ -2254,6 +2250,9 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (customView != null) { exitFullscreen(); return }
+        // «لو القايمة مفتوحة، رجوع يقفلها بس»: a Back press while the menu is open closes the menu and
+        // does nothing else - no page back, no leaving the app.
+        if (menuDlg?.isShowing == true) { menuDlg?.dismiss(); return }
         // A page that is not Facebook's - an Instagram post he opened from a link - has no feed to go
         // back to. Step back through history as a browser would; loading the feed here would throw the
         // page away, which is exactly what "the post I was reading is gone" described.
@@ -2267,11 +2266,15 @@ class MainActivity : Activity() {
         }
         val plan = Back.plan(paths, list.currentIndex)
         if (plan.stay) {
-            // On the feed there is no floating button any more, so Back opens the menu (with a way
-            // out) instead of arming the exit: settings, reload and the report stay one press away.
-            // This is also the safety net: if the corner button ever fails to appear, the menu is
-            // still reachable here.
-            showMenu(true)
+            // On the feed: the first press asks, the second one leaves - the way it was before the
+            // corner button was ever hidden. A menu that is open has already closed itself on this
+            // press (the dialog takes Back), so nothing here has to know about it.
+            val now = android.os.SystemClock.uptimeMillis()
+            if (Back.armed(lastBack, now)) { lastBack = 0L; finish() }
+            else {
+                lastBack = now
+                Toast.makeText(this, "اضغط رجوع تاني للخروج من التطبيق", Toast.LENGTH_SHORT).show()
+            }
             return
         }
         if (plan.steps < 0 && web.canGoBackOrForward(plan.steps)) web.goBackOrForward(plan.steps)
