@@ -4,7 +4,14 @@ package com.ahmed.fbclean5
  * One comment exactly as Facebook showed it. Nothing is inferred, nothing is filtered: the price
  * hunting is Saad's job on his side, and a comment that is not a price is still a comment he may want.
  */
-data class RawComment(val postUrl: String, val author: String, val time: String, val text: String)
+data class RawComment(
+    val postUrl: String,
+    val author: String,
+    val time: String,
+    val text: String,
+    /** What the link column actually points at: a post, or the page the post was read on. */
+    val src: String = "بوست"
+)
 
 /**
  * The batch collector: open a page he gives once, scroll it slowly, open each of the first few posts,
@@ -73,6 +80,16 @@ object CollectJob {
     }
 
     /**
+     * Whether a URL is a post's own permalink. The CSV says what its link column points at, so a row read
+     * on a page is never labelled as a post.
+     */
+    fun isPostUrl(url: String?): Boolean {
+        val u = (url ?: "").trim()
+        if (u.isEmpty()) return false
+        return Regex("(story_fbid|/posts/|/permalink|/photo(?:\\.php|/|$)|/videos?/|/reel/|/watch)", RegexOption.IGNORE_CASE).containsMatchIn(u)
+    }
+
+    /**
      * Why the scroll refused to start, or null when it started. A group is the reason this exists: it is
      * not a post and not the feed, and a closed one has to say so instead of "no posts".
      */
@@ -123,12 +140,13 @@ object CollectJob {
     fun csv(rows: List<RawComment>): String {
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.append("لينك البوست,صاحب التعليق,التاريخ,التعليق\n")
+        sb.append("لينك البوست,صاحب التعليق,التاريخ,التعليق,المصدر\n")
         for (r in rows) {
             sb.append(csvCell(r.postUrl)).append(',')
                 .append(csvCell(r.author)).append(',')
                 .append(csvCell(r.time)).append(',')
-                .append(csvCell(r.text)).append('\n')
+                .append(csvCell(r.text)).append(',')
+                .append(csvCell(r.src)).append('\n')
         }
         return sb.toString()
     }

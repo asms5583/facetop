@@ -1314,7 +1314,7 @@
   function cByAria(scope) {
     var out = [], seen = {};
     var cs = scope.querySelectorAll('[aria-label]');
-    for (var i = 0; i < cs.length && out.length < 400; i++) {
+    for (var i = 0; i < cs.length && out.length < 3000; i++) {
       var label = '';
       try { label = cs[i].getAttribute('aria-label') || ''; } catch (x) {}
       if (!/^comment by|^تعليق من|^تعليق بواسطة/i.test(label)) continue;
@@ -1328,7 +1328,7 @@
   function cByArticle(scope) {
     var out = [], seen = {};
     var cs = scope.querySelectorAll('[role="article"]');
-    for (var i = 0; i < cs.length && out.length < 400; i++) {
+    for (var i = 0; i < cs.length && out.length < 3000; i++) {
       if (!cHasReply(cs[i])) continue;
       cPush(out, seen, cExtract(cs[i]));
     }
@@ -1340,7 +1340,7 @@
     var sel = '[data-commentid],[data-comment-id],[data-testid*="comment"],[data-ft*="comment"]';
     var cs = [];
     try { cs = scope.querySelectorAll(sel); } catch (x) {}
-    for (var i = 0; i < cs.length && out.length < 400; i++) {
+    for (var i = 0; i < cs.length && out.length < 3000; i++) {
       cPush(out, seen, cExtract(cs[i]));
     }
     return out;
@@ -1361,7 +1361,7 @@
     }
     // deepest first: a comment's own block sits inside any wrapper that also holds it
     cands.sort(function (x, y) { return (x.textContent || '').length - (y.textContent || '').length; });
-    for (var k = 0; k < cands.length && out.length < 400; k++) {
+    for (var k = 0; k < cands.length && out.length < 3000; k++) {
       var it = cExtract(cands[k]);
       if (!it.a) continue;
       cPush(out, seen, it);
@@ -1406,7 +1406,7 @@
       cands.push(d);
     }
     cands.sort(function (x, y) { return (x.textContent || '').length - (y.textContent || '').length; });
-    for (var k = 0; k < cands.length && out.length < 400; k++) {
+    for (var k = 0; k < cands.length && out.length < 3000; k++) {
       var it = cExtract(cands[k]);
       if (!it.a) continue;
       cPush(out, seen, it);
@@ -1435,7 +1435,7 @@
   }
   function cByText(scope) {
     var out = [], seen = {}, nodes = cReplyNodes(scope), i, j;
-    for (i = 0; i < nodes.length && out.length < 400; i++) {
+    for (i = 0; i < nodes.length && out.length < 3000; i++) {
       // The largest ancestor that holds this Reply and no other one is this comment's own row; the
       // block that also holds its replies holds several, so the climb stops below it.
       var blk = nodes[i], p = nodes[i].parentElement, guard = 0;
@@ -1521,6 +1521,25 @@
   }
   window.__fbcScopeBest = cScopeBest;
 
+  // On a long list a row that swallowed its neighbour is possible: the climb in cByText is bounded,
+  // but a page that renders a comment and its reply in one block can still hand back the pair as one
+  // text. An entry whose text fully contains a much shorter entry is that parent, and it is dropped so
+  // no comment's words are ever attributed to another.
+  function cDropContained(list) {
+    if (!list || list.length < 2) return list;
+    var out = [], i, j;
+    for (i = 0; i < list.length; i++) {
+      var t = list[i].t || '', swallowed = false;
+      for (j = 0; j < list.length; j++) {
+        if (i === j) continue;
+        var o = list[j].t || '';
+        if (o.length >= 8 && t.length >= o.length * 2 && t.indexOf(o) >= 0) { swallowed = true; break; }
+      }
+      if (!swallowed) out.push(list[i]);
+    }
+    return out.length ? out : list;
+  }
+
   function cComments(scope) {
     var tries = [
       ['aria', cByAria], ['article', cByArticle], ['loose', cByLoose], ['data', cByData], ['shape', cByShape], ['text', cByText]
@@ -1530,7 +1549,7 @@
       var list = [];
       try { list = tries[i][1](scope) || []; } catch (x) { list = []; }
       counts.push(tries[i][0] + '=' + list.length);
-      if (list.length > 0) return { list: list, how: tries[i][0], counts: counts.join(',') };
+      if (list.length > 0) return { list: cDropContained(list), how: tries[i][0], counts: counts.join(',') };
     }
     return { list: [], how: 'none', counts: counts.join(',') };
   }
@@ -1540,7 +1559,7 @@
     for (var i = 0; i < list.length; i++) {
       var t = list[i].t;
       var re = /(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:جنيه|ج\.م|ج|EGP|pound|Pound)/g, m;
-      while ((m = re.exec(t)) !== null && out.length < 400) {
+      while ((m = re.exec(t)) !== null && out.length < 3000) {
         var num = parseFloat(String(m[1]).replace(',', '.'));
         if (!(num >= 3 && num <= 2000)) continue;
         var unit = '';
@@ -1840,6 +1859,11 @@
       // whose comments live outside its own article still counts.
       if (!AS.scope) { var b = cScopeBest(); AS.scope = b.el || null; }
       if (!AS.scope) return 0;
+      // The counter runs every 1.5 s, so it counts reply controls - one per comment - instead of
+      // extracting every row again. A five-hundred-comment post would otherwise re-read the whole list
+      // on every step. The full read happens once, at the end.
+      var rn = cReplyNodes(AS.scope);
+      if (rn.length > 0) return rn.length;
       return cComments(AS.scope).list.length;
     } catch (x) { return 0; }
   }

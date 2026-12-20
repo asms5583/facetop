@@ -20,7 +20,7 @@ function mk(arts, hasMain, path, vh) {
   };
   const loc = { pathname: path, search: '' };
   return new Function('document', 'location', 'window', block +
-    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope, cScopeBest: cScopeBest, cOnScreen: cOnScreen, cByText: cByText, cReplyNodes: cReplyNodes, cComments: cComments, cHasReplyWord: cHasReplyWord };')(doc, loc, { innerHeight: vh || 0 });
+    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope, cScopeBest: cScopeBest, cOnScreen: cOnScreen, cByText: cByText, cReplyNodes: cReplyNodes, cComments: cComments, cHasReplyWord: cHasReplyWord, cDropContained: cDropContained };')(doc, loc, { innerHeight: vh || 0 });
 }
 const f = mk([], false, '/');
 const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
@@ -173,6 +173,21 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
   // A plain div with no role and no label is a control too, as long as its own text is the word.
   const plain = N('div', '', [N('span', 'Ali'), N('div', 'سعر 39'), N('div', 'Reply')]);
   check('a plain div carrying Reply counts as a control', fx.cReplyNodes(plain).length === 1, String(fx.cReplyNodes(plain).length));
+}
+// A long list must keep every comment's words to itself.
+{
+  const fx = mk([], true, '/SomePage', 800);
+  const parent = { a: 'Gehan', w: '6w', t: 'السعر النهاردة 40 جنيه وعندنا كمان 38 جنيه للكيلو' };
+  const child = { a: 'Omar', w: '5w', t: 'وعندنا كمان 38 جنيه' };
+  const other = { a: 'Ali', w: '4w', t: 'متاح الكمية دي بكرة الصبح' };
+  const kept = fx.cDropContained([parent, child, other]);
+  check('a row that swallowed another is dropped', kept.length === 2, JSON.stringify(kept.map((x) => x.t)));
+  check('the swallowed row is not lost', kept.some((x) => x.t === child.t), JSON.stringify(kept.map((x) => x.t)));
+  check('an unrelated row is untouched', kept.some((x) => x.t === other.t));
+  const short = { a: 'A', w: '1w', t: 'سعر 40' };
+  const long = { a: 'B', w: '2w', t: 'سعر 40 جنيه للكيلو النهاردة' };
+  check('a short price inside a longer one is not treated as a swallow',
+    fx.cDropContained([short, long]).length === 2, JSON.stringify(fx.cDropContained([short, long]).map((x) => x.t)));
 }
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');

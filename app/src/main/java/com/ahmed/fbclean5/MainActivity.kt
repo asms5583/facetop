@@ -1967,7 +1967,14 @@ class MainActivity : Activity() {
                 val c = cs.optJSONObject(i) ?: continue
                 val text = c.optString("t", "")
                 if (text.isEmpty()) continue
-                batchRows.add(RawComment(url, c.optString("a", ""), c.optString("w", ""), text))
+                // The link column says what it points at: a post permalink, or the page the post was
+                // read on. It used to write a page address under a post header.
+                val src = when {
+                    CollectJob.isPostUrl(url) -> "بوست"
+                    batchKind == "post" -> "صفحة (بوست على الشاشة)"
+                    else -> "صفحة"
+                }
+                batchRows.add(RawComment(url, c.optString("a", ""), c.optString("w", ""), text, src))
                 added++
             }
         }

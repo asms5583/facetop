@@ -84,7 +84,9 @@ class CollectJobTest {
         assertTrue(lines[0].contains("صاحب التعليق"))
         assertEquals(3, lines.size)
         assertTrue(lines[1].startsWith("\"https://facebook.com/posts/1\""))
-        assertTrue(lines[1].endsWith("\"سعر 120\""))
+        // The last column now says what the link points at; the text is still the row's own.
+        assertTrue(lines[1].contains("\"سعر 120\""))
+        assertTrue(lines[1].endsWith("\"بوست\""))
         // An author the page did not show stays empty, not invented.
         assertTrue(lines[2].contains("\"\",\"\",\"متاح؟\""))
     }
@@ -177,5 +179,23 @@ class CollectJobTest {
         assertTrue(CollectJob.WAIT_STEP_MS > 0)
         // The wait is for a blank document only, and short: about two seconds, never the twelve it was.
         assertTrue(CollectJob.WAIT_TRIES * CollectJob.WAIT_STEP_MS <= 3_000L)
+    }
+
+    @Test fun theCsvSaysWhatTheLinkColumnPointsAt() {
+        val csv = CollectJob.csv(listOf(
+            RawComment("https://facebook.com/page", "أحمد", "2 س", "سعر 120", "صفحة")
+        ))
+        val lines = csv.trim().split("\n")
+        assertTrue(lines[0].contains("المصدر"))
+        assertTrue(lines[1].endsWith("\"صفحة\""))
+    }
+
+    @Test fun aPostUrlIsNotAPageUrl() {
+        assertTrue(CollectJob.isPostUrl("https://www.facebook.com/permalink.php?story_fbid=1&id=2"))
+        assertTrue(CollectJob.isPostUrl("https://www.facebook.com/albansaqr/posts/12345"))
+        assertTrue(CollectJob.isPostUrl("https://www.facebook.com/reel/999"))
+        assertTrue(CollectJob.isPostUrl("https://www.facebook.com/watch/?v=42"))
+        assertFalse(CollectJob.isPostUrl("https://www.facebook.com/albansaqr"))
+        assertFalse(CollectJob.isPostUrl(""))
     }
 }

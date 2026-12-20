@@ -23,7 +23,8 @@ function varLine(name) {
   return src.slice(at, src.indexOf('\n', at));
 }
 const groupSrc = varLine('GTAB') + '\n' + varLine('GPRIV');
-const postSrc = varLine('CPOSTPATH') + '\n' + varLine('CMORE') + '\n' + varLine('CLINK');
+const postSrc = varLine('CPOSTPATH') + '\n' + varLine('CMORE') + '\n' + varLine('CLINK') +
+  '\n' + varLine('C_REPLY') + '\n' + cut('cIsReplyText') + '\n' + cut('cText') + '\n' + cut('cReplyNodes');
 
 const results = [];
 function check(name, ok, detail) {
