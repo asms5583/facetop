@@ -33,9 +33,28 @@ object CollectJob {
         if (u.isEmpty()) return null
         val bare = u.replace("https://", "").replace("http://", "").trimEnd('/').lowercase()
         if (bare == "facebook.com" || bare == "www.facebook.com" || bare == "m.facebook.com" ||
-            bare == "web.facebook.com" || bare == "facebook.com/home.php" || bare == "www.facebook.com/home.php"
+            bare == "web.facebook.com" || bare == "facebook.com/home.php" || bare == "www.facebook.com/home.php" ||
+            // A group with no id is the same nothing as the bare home: there is no group to read yet.
+            bare == "facebook.com/groups" || bare == "www.facebook.com/groups" ||
+            bare == "m.facebook.com/groups" || bare == "web.facebook.com/groups"
         ) return null
         return u
+    }
+
+    /**
+     * Why the scroll refused to start, or null when it started. A group is the reason this exists: it is
+     * not a post and not the feed, and a closed one has to say so instead of "no posts".
+     */
+    fun startFailure(reply: String?): String? {
+        val s = reply ?: ""
+        return when {
+            s.contains("private") -> "private"
+            s.contains("login") -> "login"
+            s.contains("feed") -> "home"
+            s.contains("nopost") || s.contains("multi") -> "noposts"
+            s.contains("nojs") -> "nojs"
+            else -> null
+        }
     }
 
     /**
@@ -82,10 +101,13 @@ object CollectJob {
     }
 
     /** A one-line summary of a run, for the dialog that ends it. */
-    fun summary(posts: Int, comments: Int, stopped: String): String = when (stopped) {
+    fun summary(posts: Int, comments: Int, stopped: String, where: String = ""): String = when (stopped) {
         "challenge" -> "وقفت: فيسبوك طالب تحقق أو حذّر. اتبعت $posts بوست و $comments تعليق قبل ما أقف."
         "him" -> "وقفت زي ما طلبت. $posts بوست و $comments تعليق."
-        "noposts" -> "ملقتش بوستات أفتحها على الصفحة دي."
+        "noposts" -> if (where.isEmpty()) "ملقتش بوستات أفتحها على الصفحة دي."
+            else "ملقتش بوستات أفتحها في " + where + ". لو الجروب مقفول أو بوستاته في قسم تاني، افتح تبويب النقاش وشوفها ظاهرة، وبعدين جرّب تاني."
+        "private" -> "الجروب ده مقفول أو خاص، فمش شايف بوستاته. لو انت عضو فيه، افتحه وشوف البوستات ظاهرة، وبعدين جرّب تاني."
+        "nojs" -> "الصفحة لسه بتحمّل. استنى ثانية وجرّب تاني."
         "timeout" -> "الصفحة خدت وقت طويل، فوقفت. $posts بوست و $comments تعليق."
         "left" -> "الصفحة خرجت من فيسبوك، فوقفت. $posts بوست و $comments تعليق."
         "noscroll" -> "الصفحة مش بتتسكرول في التطبيق ده (جربت النافذة والحاوية والـscrollIntoView والعجلة). " +

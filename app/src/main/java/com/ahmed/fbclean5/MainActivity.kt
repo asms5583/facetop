@@ -1134,6 +1134,8 @@ class MainActivity : Activity() {
     private var batchMax = CollectJob.DEFAULT_POSTS
     private var batchDlg: AlertDialog? = null
     private var batchStopped = "done"
+    /** The group or page being read, for the dialog and the closing summary. */
+    private var batchWhere = ""
     /** A page that never finishes must not leave a run hanging: each step gets its own ceiling. */
     private val batchWatch = Runnable { if (batchState.isNotEmpty()) batchStop("timeout") }
 
@@ -1606,12 +1608,12 @@ class MainActivity : Activity() {
 
     private fun batchAsk(here: String) {
         val input = EditText(this).apply {
-            hint = "لينك الصفحة أو البوست"
+            hint = "لينك الصفحة أو الجروب أو البوست"
             setText(CollectJob.usableUrl(here) ?: here)
             setTextColor(0xFF000000.toInt())
         }
         AlertDialog.Builder(this)
-            .setTitle("اجمع تعليقات صفحة")
+            .setTitle("اجمع تعليقات صفحة أو جروب")
             .setMessage("هفتح الصفحة، أسكرول بالراحة، وأفتح أول " + CollectJob.DEFAULT_POSTS +
                 " بوستات وأقرا تعليقاتهم. قراءة بس - مفيش نشر ولا تفاعل. ولو فيسبوك طلب تحقق هقف فورًا.\n\n" +
                 "الصفحه اللي انت عليها دلوقتي: " + (if (here.isEmpty()) "(مقدرتش أقراها)" else here))
@@ -1638,6 +1640,7 @@ class MainActivity : Activity() {
         batchQueue.clear()
         batchRows.clear()
         batchPosts = 0
+        batchWhere = ""
         batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
         Log.event(this, "batch-start id=" + launchId + " max=" + batchMax + " url=" + url.take(120))
         showBatchDialog()
@@ -1665,15 +1668,51 @@ class MainActivity : Activity() {
         return norm(a).equals(norm(b), ignoreCase = true)
     }
 
+    /**
+     * «ومعرفش يسكرول» (20 December): a group page is not a feed and not a post. It opens on whatever tab
+     * it likes, its posts sit under Discussion, and its scroller is often the main column rather than the
+     * window. So the page is asked what it is first, the group is named in the dialog, and only then does
+     * the scroll start. Selecting the Discussion tab is navigation inside the same group, not an action
+     * on anyone's post; nothing is posted, liked or joined either way.
+     */
     private fun startScrollHere() {
         if (batchState.isEmpty()) return
         batchState = "listing"
         armBatchWatch()
-        web.evaluateJavascript("(window.__fbcAutoScroll ? window.__fbcAutoScroll(" + CollectJob.SCROLL_STEPS + ") : 'nojs')") { r ->
-            val s = r ?: ""
-            if (s.contains("feed") || s.contains("nopost") || s.contains("multi") || s.contains("login")) {
-                runOnUiThread { batchStop(if (s.contains("login")) "login" else "noposts") }
+        web.evaluateJavascript(
+            "(function(){try{var k=(window.__fbcKind?window.__fbcKind():null)||{};return JSON.stringify(k);}catch(e){return '{}';}})()"
+        ) { r ->
+            val o = try {
+                org.json.JSONObject(org.json.JSONTokener(r ?: "{}").nextValue().toString())
+            } catch (e: Exception) { org.json.JSONObject() }
+            val kind = o.optString("kind", "")
+            val name = o.optString("name", "")
+            runOnUiThread {
+                if (batchState.isEmpty()) return@runOnUiThread
+                if (kind == "group") {
+                    batchWhere = if (name.isEmpty()) "جروب" else "جروب: " + name
+                    batchSay(batchWhere + " — بختار تبويب النقاش…")
+                    web.evaluateJavascript("(window.__fbcGroupTab ? window.__fbcGroupTab() : 'none')") { _ ->
+                        runOnUiThread {
+                            if (batchState.isEmpty()) return@runOnUiThread
+                            // A moment for the tab's posts to render before the first step.
+                            web.postDelayed({ scrollNow() }, 1800L)
+                        }
+                    }
+                } else {
+                    scrollNow()
+                }
             }
+        }
+    }
+
+    private fun scrollNow() {
+        if (batchState.isEmpty()) return
+        batchState = "listing"
+        armBatchWatch()
+        web.evaluateJavascript("(window.__fbcAutoScroll ? window.__fbcAutoScroll(" + CollectJob.SCROLL_STEPS + ") : 'nojs')") { r ->
+            val stop = CollectJob.startFailure(r)
+            if (stop != null) runOnUiThread { if (batchState.isNotEmpty()) batchStop(stop) }
         }
     }
 
@@ -1735,7 +1774,13 @@ class MainActivity : Activity() {
             CollectJob.Next.STOP_LOGIN -> batchStop("login")
             // The page says which rung of the ladder moved it, how much the document has grown, and
             // which step this is - the three numbers that say whether a run is working or stuck.
-            CollectJob.Next.STEP -> batchSay("بيحمّل تعليقات… (" + n + " تعليق ظاهر · سكرول: " + why + ")")
+            // On a listing the number is posts, inside a post it is comments: saying the wrong one made a
+            // working group run look broken.
+            CollectJob.Next.STEP -> batchSay(
+                if (batchState == "listing")
+                    "بسكرول" + (if (batchWhere.isEmpty()) "" else " في " + batchWhere) + "… (" + n + " بوست ظاهر · " + why + ")"
+                else "بيحمّل تعليقات… (" + n + " تعليق ظاهر · سكرول: " + why + ")"
+            )
             CollectJob.Next.IGNORE -> {}
         }
     }
@@ -1814,7 +1859,7 @@ class MainActivity : Activity() {
                 .show()
             return
         }
-        if (batchRows.isNotEmpty()) exportRaw() else Toast.makeText(this, CollectJob.summary(batchPosts, 0, why), Toast.LENGTH_LONG).show()
+        if (batchRows.isNotEmpty()) exportRaw() else Toast.makeText(this, CollectJob.summary(batchPosts, 0, why, batchWhere), Toast.LENGTH_LONG).show()
     }
 
     private fun batchFinish() {
@@ -1828,7 +1873,7 @@ class MainActivity : Activity() {
         if (batchRows.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("مفيش تعليقات")
-                .setMessage(CollectJob.summary(batchPosts, 0, "noposts"))
+                .setMessage(CollectJob.summary(batchPosts, 0, "noposts", batchWhere))
                 .setPositiveButton("إغلاق", null)
                 .show()
             return
@@ -1849,7 +1894,7 @@ class MainActivity : Activity() {
             }
             AlertDialog.Builder(this)
                 .setTitle("خلصت")
-                .setMessage(CollectJob.summary(batchPosts, batchRows.size, batchStopped) +
+                .setMessage(CollectJob.summary(batchPosts, batchRows.size, batchStopped, batchWhere) +
                     "\n\nالملف فيه كل تعليق زي ما اتقري: لينك البوست، صاحب التعليق، التاريخ، النص - من غير أي فلترة.")
                 .setPositiveButton("ابعت الملف") { _, _ -> startActivity(Intent.createChooser(i, "ابعت ملف التعليقات")) }
                 .setNegativeButton("إغلاق", null)

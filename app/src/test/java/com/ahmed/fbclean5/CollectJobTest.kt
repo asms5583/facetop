@@ -1,6 +1,9 @@
 package com.ahmed.fbclean5
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -84,5 +87,45 @@ class CollectJobTest {
         assertTrue(lines[1].endsWith("\"سعر 120\""))
         // An author the page did not show stays empty, not invented.
         assertTrue(lines[2].contains("\"\",\"\",\"متاح؟\""))
+    }
+
+    // ---- a group is not a post (20 December) ----
+
+    @Test fun aGroupLinkIsAPageWorthReading() {
+        assertNotNull(CollectJob.usableUrl("https://www.facebook.com/groups/123456"))
+        assertNotNull(CollectJob.usableUrl("https://www.facebook.com/groups/123456/posts/789"))
+    }
+
+    @Test fun aGroupWithNoIdIsRefusedLikeTheBareHome() {
+        assertNull(CollectJob.usableUrl("https://www.facebook.com/groups/"))
+        assertNull(CollectJob.usableUrl("facebook.com/groups"))
+    }
+
+    @Test fun aClosedGroupSaysSoInsteadOfNoPosts() {
+        assertEquals("private", CollectJob.startFailure("\"private\""))
+        assertEquals("private", CollectJob.startFailure("private"))
+    }
+
+    @Test fun everyRefusalHasItsOwnWord() {
+        assertEquals("login", CollectJob.startFailure("\"login\""))
+        assertEquals("home", CollectJob.startFailure("\"feed\""))
+        assertEquals("noposts", CollectJob.startFailure("\"nopost\""))
+        assertEquals("noposts", CollectJob.startFailure("\"multi\""))
+        assertEquals("nojs", CollectJob.startFailure("nojs"))
+        assertNull(CollectJob.startFailure("\"go\""))
+        assertNull(CollectJob.startFailure(null))
+    }
+
+    @Test fun theClosedGroupMessageIsNotTheNoPostsMessage() {
+        val priv = CollectJob.summary(0, 0, "private")
+        val none = CollectJob.summary(0, 0, "noposts")
+        assertTrue(priv.contains("مقفول"))
+        assertTrue(none.contains("ملقتش"))
+        assertFalse(priv == none)
+    }
+
+    @Test fun theSummaryNamesTheGroup() {
+        val s = CollectJob.summary(0, 0, "noposts", "جروب: CopyLine")
+        assertTrue(s.contains("CopyLine"))
     }
 }

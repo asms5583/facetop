@@ -15,6 +15,14 @@ function cut(name) {
   return src.slice(start, end);
 }
 const chalSrc = src.slice(src.indexOf('var CHAL = '), src.indexOf('\n', src.indexOf('var CHAL = ')));
+// The tab and closed-group patterns live beside the group functions; take them verbatim so the
+// harness tests the same expressions the app ships.
+function varLine(name) {
+  const at = src.indexOf('var ' + name + ' = ');
+  if (at < 0) throw new Error('missing ' + name);
+  return src.slice(at, src.indexOf('\n', at));
+}
+const groupSrc = varLine('GTAB') + '\n' + varLine('GPRIV');
 
 const results = [];
 function check(name, ok, detail) {
@@ -33,37 +41,54 @@ function make(opts) {
     dispatchEvent: () => {},
   };
   const deep = { scrollTop: 0, scrollHeight: 0, clientHeight: 600, parentElement: container, dispatchEvent: () => {} };
+  // The page's main column: present on every page, and it must not look like a scroller (a browser
+  // clamps scrollTop on an element that cannot scroll, so the harness does too).
+  const main = { scrollHeight: 0, clientHeight: 600, parentElement: null, innerText: o.text || '', dispatchEvent: () => {} };
+  Object.defineProperty(main, 'scrollTop', { get: () => 0, set: () => {} });
+  const arts = o.articles === undefined ? 1 : o.articles;
+  const articles = [];
+  for (let i = 0; i < arts; i++) {
+    articles.push({ getBoundingClientRect: () => ({ top: 200 + i * 40, bottom: 500 + i * 40 }),
+      scrollIntoView: () => { if (o.intoWorks) win.scrollY += 400; } });
+  }
   const doc = {
     documentElement: { scrollHeight: o.docH === undefined ? 5000 : o.docH, scrollTop: 0 },
     body: { scrollHeight: o.docH === undefined ? 5000 : o.docH, innerText: o.text || '', dispatchEvent: () => {} },
+    scrollingElement: Object.defineProperty({ scrollHeight: 0, clientHeight: 600 }, 'scrollTop',
+      { get: () => win.scrollY, set: (v) => { win.scrollY = v; } }),
     querySelector: (sel) => {
       if (/captcha/.test(sel)) return o.captcha ? { id: 'captcha' } : null;
       if (/input\[name="email"\]/.test(sel)) return o.loginForm ? { name: 'email' } : null;
-      if (/role="main"/.test(sel)) return { innerText: o.text || '' };
+      if (/role="main"\] \[role="article"/.test(sel)) return o.groupFeed ? articles[0] : null;
+      if (/^\[role="article"\]$/.test(sel)) return articles[0] || null;
+      if (/^\[role="feed"\]$/.test(sel)) return o.groupFeed ? { id: 'feed' } : null;
+      if (/role="main"/.test(sel)) return main;
+      if (/^h1$/.test(sel)) return o.groupName ? { innerText: o.groupName } : null;
       return null;
     },
     querySelectorAll: (sel) => {
-      if (/article/.test(sel)) {
-        return [{ getBoundingClientRect: () => ({ top: 200, bottom: 500 }), scrollIntoView: () => { if (o.intoWorks) win.scrollY += 400; } }];
-      }
+      if (/role="article"/.test(sel)) return articles;
+      if (/role="tab"|role="link"|role="button"/.test(sel)) return o.tabs || [];
       return [];
     },
     elementFromPoint: () => (o.scrollable ? deep : null),
   };
   win.scrollBy = (x, y) => { if (o.windowWorks !== false) win.scrollY += y; };
   let comments = o.comments === undefined ? 3 : o.comments;
-  const body = chalSrc + '\nvar FBC = window.FBC;\nvar AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: "", how: "", dead: 0, h0: 0 };\n' +
-    cut('asChallenge') + '\n' + cut('asLogin') + '\n' + cut('asSay') + '\n' + cut('asCount') + '\n' + cut('asPos') + '\n' +
-    cut('asH') + '\n' + cut('asScrollables') + '\n' + cut('asTry') + '\n' + cut('asScrollOnce') + '\n' +
+  const body = chalSrc + '\n' + groupSrc + '\nvar FBC = window.FBC;\nvar AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: "", how: "", dead: 0, h0: 0, mode: "post" };\n' +
+    cut('fbcKind') + '\n' + cut('asPrivate') + '\n' + cut('asChallenge') + '\n' + cut('asLogin') + '\n' +
+    cut('asSay') + '\n' + cut('asCount') + '\n' + cut('asPos') + '\n' +
+    cut('asH') + '\n' + cut('asName') + '\n' + cut('asScrollables') + '\n' + cut('asTry') + '\n' + cut('asScrollOnce') + '\n' +
     cut('asStop') + '\n' + cut('asStep') + '\n' + cut('fbcAutoScroll') +
-    '\nreturn { scroll: fbcAutoScroll, state: function () { return AS; } };';
+    '\nreturn { scroll: fbcAutoScroll, state: function () { return AS; }, kind: fbcKind };';
   const f = new Function('window', 'document', 'cScope', 'cComments', 'fbcHomePath', 'innerWidth', 'innerHeight',
-    'setTimeout', 'clearTimeout', 'WheelEvent', 'location', body);
+    'setTimeout', 'clearTimeout', 'WheelEvent', 'location', 'getComputedStyle', body);
   const api = f(win, doc, () => (o.nopost ? { error: 'nopost' } : { el: {}, how: 'article1' }),
     () => ({ list: new Array(comments).fill({}) }), () => !!o.feed, 360, 735,
     (fn) => { timers.push(fn); return timers.length; }, () => {},
     function (type, init) { this.type = type; this.deltaY = init.deltaY; },
-    { pathname: o.path || '/someone/posts/1', href: 'https://www.facebook.com/x' });
+    { pathname: o.path || '/someone/posts/1', href: 'https://www.facebook.com/x' },
+    () => ({ overflowY: '' }));
   return { api, said, timers, win, doc, container, setLogin: (v) => { o.loginForm = v; },
     addComments: (n) => { comments += n; },
     step: () => { const t = timers.pop(); if (t) t(); } };
@@ -84,7 +109,7 @@ function make(opts) {
 {
   const feed = make({ feed: true });
   check('the feed is refused', feed.api.scroll(10) === 'feed' && feed.win.scrollY === 0);
-  const none = make({ nopost: true });
+  const none = make({ nopost: true, articles: 0 });
   check('a page with no post is refused', none.api.scroll(10) === 'nopost' && none.win.scrollY === 0);
 }
 
@@ -172,7 +197,7 @@ function make(opts) {
   const m = make({ comments: 5, windowWorks: false, scrollable: true, containerH: 9000 });
   m.api.scroll(20);
   check('when the window will not scroll, the page scroller does',
-    m.api.state().how === 'container' && m.container.scrollTop > 0,
+    String(m.api.state().how).indexOf('container') === 0 && m.container.scrollTop > 0,
     'how=' + m.api.state().how + ' top=' + m.container.scrollTop);
 }
 {
@@ -214,5 +239,46 @@ function make(opts) {
 }
 
 const failed = results.filter((r) => !r).length;
+
+// ---- a group is not a post (20 December: «ملقتش بوستات» on a group page) ----
+{
+  const m = make({ path: '/groups/123', groupName: 'CopyLine', articles: 3 });
+  const r = m.api.scroll(20);
+  check('a group page starts a scroll instead of refusing', r === 'go', 'r=' + r);
+  check('the group is named in the report', m.said[0] === 'start:3:group', m.said[0]);
+  check('a group counts posts, not comments', String(m.said[1]).indexOf('step:3:') === 0, m.said[1]);
+  check('the rung is named', /(window|container:[\w\[\]=-]+|into|wheel)/.test(m.said[1]), m.said[1]);
+}
+{
+  const m = make({ path: '/groups/123', articles: 2, comments: 40 });
+  m.api.scroll(20);
+  check('comments on a group listing do not count as growth', m.said[0] === 'start:2:group', m.said[0]);
+}
+{
+  const m = make({ path: '/groups/9', text: 'مجموعة خاصة · 9.8K عضو · Join group', articles: 0 });
+  check('a closed group says so', m.api.scroll(20) === 'private');
+}
+{
+  const m = make({ path: '/groups/9', articles: 0 });
+  check('a group with nothing in it says no posts', m.api.scroll(20) === 'nopost');
+}
+{
+  // The Discussion tab: navigation inside the group, never an action on a post.
+  function tabMake(tabs) {
+    const body = groupSrc + '\n' + cut('fbcGroupTab');
+    const f = new Function('document', 'location', body + '\nreturn fbcGroupTab();');
+    return f({
+      querySelectorAll: () => tabs,
+    }, { pathname: '/groups/123' });
+  }
+  const mk = (t, sel) => ({ innerText: t, getAttribute: (a) => (a === 'aria-selected' ? sel : null), click() { this.clicked = true; } });
+  const off = mk('Discussion', 'false');
+  check('the Discussion tab is selected when it is not the open one', tabMake([off]) === 'clicked' && off.clicked === true);
+  check('an already open Discussion tab is left alone', tabMake([mk('Discussion', 'true')]) === 'already');
+  check('a page with no Discussion tab is not touched', tabMake([mk('About', 'false')]) === 'none');
+  const ar = mk('النقاش', 'false');
+  check('the Arabic tab label works too', tabMake([ar]) === 'clicked' && ar.clicked === true);
+}
+
 console.log('\n' + (results.length - failed) + '/' + results.length + ' passed');
 process.exit(failed ? 1 : 0);

@@ -1485,7 +1485,7 @@
   //
   // And the moment the page looks like a verification or a warning, it stops and says so: no retry,
   // no second attempt. That is the one rule that matters more than finishing the list.
-  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '', how: '', dead: 0, h0: 0 };
+  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '', how: '', dead: 0, h0: 0, mode: 'post' };
   var CHAL = /(تحقق من هويتك|تأكيد هويتك|تأكد من هويتك|التحقق من هويتك|نشاط غير معتاد|نشاط مريب|حسابك محظور|تم تقييد حسابك|تم إيقاف حسابك|أدخل الرمز|رمز التحقق|confirm your identity|verify your identity|security check|suspicious activity|unusual activity|temporarily blocked|we suspended|account restricted|enter the code|two-factor)/i;
   function asChallenge() {
     try {
@@ -1500,6 +1500,59 @@
     } catch (x) {}
     return '';
   }
+  // ---- what kind of page this is (20 December: «ده جروب») ----
+  // A group is not a post and not the feed: its posts live under its Discussion tab, its own Featured
+  // block sits above them, and a closed one says so instead of showing posts.
+  var GTAB = /^(discussion|النقاش|المناقشة|نقاش)$/i;
+  var GPRIV = /(private group|closed group|مجموعة خاصة|مجموعه خاصه|مجموعة مغلقة|مجموعه مغلقه)/i;
+  function fbcKind() {
+    var kind = 'other', name = '';
+    try {
+      if (/^\/groups\//.test(location.pathname)) {
+        kind = 'group';
+        try {
+          var h = document.querySelector('h1');
+          if (h) name = (h.innerText || h.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        } catch (x) {}
+      } else if (fbcHomePath()) {
+        kind = 'feed';
+      } else if (cScope().el) {
+        kind = 'post';
+      }
+    } catch (x) {}
+    return { kind: kind, name: name };
+  }
+  window.__fbcKind = fbcKind;
+  // The Discussion tab, when the group page opened on another one. A tab is navigation, not an action
+  // on anyone's post: it changes which view of the same group is shown.
+  function fbcGroupTab() {
+    try {
+      var ts = document.querySelectorAll('[role="tab"], [role="link"], [role="button"]');
+      for (var i = 0; i < ts.length && i < 200; i++) {
+        var t = (ts[i].innerText || ts[i].textContent || '').replace(/\s+/g, ' ').trim();
+        if (!GTAB.test(t)) continue;
+        var sel = ts[i].getAttribute('aria-selected') || ts[i].getAttribute('aria-current');
+        if (sel === 'true' || sel === 'page') return 'already';
+        ts[i].click();
+        return 'clicked';
+      }
+    } catch (x) {}
+    return 'none';
+  }
+  window.__fbcGroupTab = fbcGroupTab;
+  // A closed group shows the wall and no posts. Saying that is better than "no posts found".
+  function asPrivate() {
+    try {
+      if (!/^\/groups\//.test(location.pathname)) return '';
+      var host = document.querySelector('[role="main"]') || document.body;
+      if (!host) return '';
+      if (document.querySelector('[role="feed"] [role="article"]')) return '';
+      var t = (host.innerText || '').slice(0, 3000);
+      if (GPRIV.test(t)) return 'private';
+    } catch (x) {}
+    return '';
+  }
+
   // A logged-out WebView shows the login form and nothing else. That is not a page to scroll: it is a
   // session that is not there, and saying so is better than scrolling a login screen for two minutes.
   function asLogin() {
@@ -1515,6 +1568,9 @@
   }
   function asCount() {
     try {
+      // On a listing (a page, a group) what grows is the number of posts; inside one post it is the
+      // number of comments. Counting the wrong one would end the run on its first quiet step.
+      if (AS.mode === 'listing') return document.querySelectorAll('[role="article"]').length;
       var sc = cScope();
       if (!sc.el) return 0;
       return cComments(sc.el).list.length;
@@ -1538,17 +1594,42 @@
       return el.scrollHeight || 0;
     } catch (x) { return 0; }
   }
+  // Which element a scroll should be applied to, and what to call it in the report. A group page and a
+  // profile do not scroll where the feed does, so the net is wide: everything from the middle of the
+  // screen upwards that can hold more than it shows, plus the page's own main column and the document
+  // scroller - and an element whose computed overflow says it scrolls is taken even before it overflows.
+  function asName(el) {
+    try {
+      if (el === window) return 'window';
+      var t = (el.tagName || 'div').toLowerCase();
+      var role = el.getAttribute && el.getAttribute('role');
+      var lab = el.getAttribute && el.getAttribute('aria-label');
+      if (role) t += '[role=' + role + ']';
+      else if (lab && lab.length <= 20) t += '[' + lab + ']';
+      return t;
+    } catch (x) { return 'el'; }
+  }
   function asScrollables() {
     var out = [];
+    function add(el) {
+      if (!el || el === document.body || el === document.documentElement) return;
+      for (var i = 0; i < out.length; i++) if (out[i] === el) return;
+      out.push(el);
+    }
     try {
       var el = document.elementFromPoint(Math.round(innerWidth / 2), Math.round(innerHeight / 2));
       var n = 0;
-      while (el && el !== document.body && n < 14) {
+      while (el && el !== document.body && n < 20) {
         var sh = el.scrollHeight || 0, ch = el.clientHeight || 0;
-        if (sh > ch + 40) out.push(el);
+        var ov = '';
+        try { ov = (getComputedStyle(el).overflowY || ''); } catch (x) {}
+        if (sh > ch + 40 || /auto|scroll|overlay/.test(ov)) add(el);
         el = el.parentElement; n++;
       }
     } catch (x) {}
+    // The page's main column is the scroller on a group or a profile. The document scroller itself is
+    // already covered by the window rung, and adding it here would credit the container for it.
+    try { add(document.querySelector('[role="main"]')); } catch (x) {}
     return out;
   }
   function asTry(el, step) {
@@ -1569,7 +1650,7 @@
     for (var i = 0; i < list.length; i++) order.push(list[i]);
     if (AS.how !== 'window') order.push(window);
     for (var k = 0; k < order.length; k++) {
-      if (asTry(order[k], step)) { AS.how = (order[k] === window) ? 'window' : 'container'; return true; }
+      if (asTry(order[k], step)) { AS.how = (order[k] === window) ? 'window' : 'container:' + asName(order[k]); return true; }
     }
     // Last post in view: ask the browser to bring it to the bottom of its scroller.
     try {
@@ -1634,15 +1715,28 @@
     if (AS.dead >= 3) { asStop('noscroll', 'tried window,container,into,wheel h+' + Math.max(0, asH(window) - AS.h0)); return; }
     AS.timer = setTimeout(asStep, 1500);
   }
-  function fbcAutoScroll(maxSteps) {
+  // [mode] is 'listing' (a page or a group: posts grow) or 'post' (one post: comments grow). Without
+  // it the page decides. A listing needs no single post, which is what made a group page answer
+  // «ملقتش بوستات»: it has several posts, so cScope said 'multi' and the run refused before scrolling.
+  function fbcAutoScroll(maxSteps, mode) {
     if (AS.on) return 'busy';
     if (asLogin()) return 'login';
+    // The home feed is still refused: a run collects one page's or one group's posts, never the feed.
     if (fbcHomePath()) return 'feed';
-    var sc = cScope();
-    if (!sc.el) return sc.error || 'nopost';
+    var m = (mode === 'listing' || mode === 'post') ? mode : (fbcKind().kind === 'post' ? 'post' : 'listing');
+    if (m === 'post') {
+      var sc = cScope();
+      if (!sc.el) return sc.error || 'nopost';
+      AS.why = sc.how;
+    } else {
+      var pr = asPrivate();
+      if (pr) return pr;
+      if (!document.querySelector('[role="article"]') && !document.querySelector('[role="feed"]')) return 'nopost';
+      AS.why = fbcKind().kind;
+    }
     AS.on = 1; AS.steps = 0; AS.max = Math.max(1, Math.min(200, +maxSteps || 60));
-    AS.last = -1; AS.stall = 0; AS.why = sc.how; AS.how = ''; AS.dead = 0; AS.h0 = asH(window);
-    asSay('start', asCount(), sc.how);
+    AS.mode = m; AS.last = -1; AS.stall = 0; AS.how = ''; AS.dead = 0; AS.h0 = asH(window);
+    asSay('start', asCount(), AS.why);
     asStep();
     return 'go';
   }
@@ -1661,6 +1755,26 @@
     var lim = Math.max(1, Math.min(8, +max || 4));
     try {
       var arts = document.querySelectorAll('[role="feed"] [role="article"]');
+      // A group's discussion is not always inside [role="feed"]: fall back to the articles in the
+      // page's main column. The Featured block above them is not the discussion and is skipped by
+      // its own heading, so a "Featured" post never becomes one of the posts the run opens.
+      if (!arts.length) {
+        var all = document.querySelectorAll('[role="main"] [role="article"]'), keep = [];
+        for (var q = 0; q < all.length; q++) {
+          var near = '';
+          try {
+            var par = all[q].parentElement, n2 = 0;
+            while (par && n2 < 4) {
+              var hd = par.querySelector && par.querySelector('h1,h2,h3,[role="heading"]');
+              if (hd) { near = (hd.innerText || '').trim(); break; }
+              par = par.parentElement; n2++;
+            }
+          } catch (x) {}
+          if (/^(featured|مميز|مميّز)$/i.test(near)) continue;
+          keep.push(all[q]);
+        }
+        arts = keep;
+      }
       for (var i = 0; i < arts.length && out.length < lim; i++) {
         var a = arts[i];
         try { if (a.parentElement && a.parentElement.closest('[role="article"]')) continue; } catch (x) {}
