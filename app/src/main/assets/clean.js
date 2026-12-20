@@ -1770,7 +1770,9 @@
               par = par.parentElement; n2++;
             }
           } catch (x) {}
-          if (/^(featured|مميز|مميّز)$/i.test(near)) continue;
+          // Featured and the admin's Pending queue are not the group's discussion: they sit above it
+          // and would otherwise be opened as if they were posts.
+          if (/^(featured|مميز|مميّز|pending|pending posts|منشورات قيد الانتظار|قيد الانتظار|في انتظار الموافقة)$/i.test(near)) continue;
           keep.push(all[q]);
         }
         arts = keep;

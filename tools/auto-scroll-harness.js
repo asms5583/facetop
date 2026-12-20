@@ -263,6 +263,36 @@ const failed = results.filter((r) => !r).length;
   check('a group with nothing in it says no posts', m.api.scroll(20) === 'nopost');
 }
 {
+  // A group's posts are read from the main column, and the Featured / Pending blocks above them are not
+  // posts: they are skipped by their heading.
+  const link = (href) => ({ getAttribute: () => href });
+  const art = (href, heading) => ({
+    parentElement: { querySelector: () => (heading ? { innerText: heading } : null), parentElement: null },
+    querySelectorAll: () => [link(href)],
+  });
+  const groupArts = [
+    art('/groups/77/posts/901', 'Featured'),
+    art('/groups/77/posts/902', 'Pending posts'),
+    art('/groups/77/posts/903', ''),
+  ];
+  const doc = {
+    querySelectorAll: (sel) => {
+      if (/\[role="feed"\] \[role="article"\]/.test(sel)) return [];
+      if (/\[role="main"\] \[role="article"\]/.test(sel)) return groupArts;
+      return [];
+    },
+    querySelector: () => null,
+    href: 'https://www.facebook.com/groups/77',
+  };
+  const body = cut('fbcPostLinks') + '\nreturn fbcPostLinks;';
+  const f = new Function('document', 'location', 'URL', body)(doc, { href: 'https://www.facebook.com/groups/77' }, URL);
+  const got = f(5);
+  check('a group falls back to its main column for posts', got.length === 3, JSON.stringify(got));
+  check('the Featured block is not a post', got.every((u) => u.indexOf('901') < 0), JSON.stringify(got));
+  check('the Pending block is not a post', got.every((u) => u.indexOf('902') < 0), JSON.stringify(got));
+  check('the real post is kept', got.some((u) => u.indexOf('903') > 0), JSON.stringify(got));
+}
+{
   // The Discussion tab: navigation inside the group, never an action on a post.
   function tabMake(tabs) {
     const body = groupSrc + '\n' + cut('fbcGroupTab');
