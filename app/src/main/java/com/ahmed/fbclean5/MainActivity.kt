@@ -1136,6 +1136,8 @@ class MainActivity : Activity() {
     private var batchStopped = "done"
     /** The group or page being read, for the dialog and the closing summary. */
     private var batchWhere = ""
+    /** group, feed, post or other - what the page said it was. A post is read where it stands. */
+    private var batchKind = ""
     /** A page that never finishes must not leave a run hanging: each step gets its own ceiling. */
     private val batchWatch = Runnable { if (batchState.isNotEmpty()) batchStop("timeout") }
 
@@ -1641,6 +1643,7 @@ class MainActivity : Activity() {
         batchRows.clear()
         batchPosts = 0
         batchWhere = ""
+        batchKind = ""
         batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
         Log.event(this, "batch-start id=" + launchId + " max=" + batchMax + " url=" + url.take(120))
         showBatchDialog()
@@ -1689,6 +1692,7 @@ class MainActivity : Activity() {
             val name = o.optString("name", "")
             runOnUiThread {
                 if (batchState.isEmpty()) return@runOnUiThread
+                batchKind = kind
                 if (kind == "group") {
                     batchWhere = if (name.isEmpty()) "جروب" else "جروب: " + name
                     batchSay(batchWhere + " — بختار تبويب النقاش…")
@@ -1754,6 +1758,15 @@ class MainActivity : Activity() {
         when (CollectJob.onScroll(state, batchState == "listing")) {
             CollectJob.Next.STOP_CHALLENGE -> batchStop("challenge")
             CollectJob.Next.SCROLL_DONE -> {
+                // He opened a post: the post is already here. Looking for post links on it was what
+                // answered «ملقتش بوستات» over a thread full of comments.
+                if (batchKind == "post") {
+                    batchState = "post"
+                    batchSay("بقرا تعليقات البوست…")
+                    armBatchWatch()
+                    web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(0) : 'nojs')", null)
+                    return
+                }
                 batchSay("بلقط البوستات…")
                 web.evaluateJavascript("(window.__fbcPostLinks ? JSON.stringify(window.__fbcPostLinks(" + batchMax + ")) : '[]')") { r ->
                     runOnUiThread {
@@ -1777,9 +1790,12 @@ class MainActivity : Activity() {
             // On a listing the number is posts, inside a post it is comments: saying the wrong one made a
             // working group run look broken.
             CollectJob.Next.STEP -> batchSay(
-                if (batchState == "listing")
-                    "بسكرول" + (if (batchWhere.isEmpty()) "" else " في " + batchWhere) + "… (" + n + " بوست ظاهر · " + why + ")"
-                else "بيحمّل تعليقات… (" + n + " تعليق ظاهر · سكرول: " + why + ")"
+                when {
+                    batchState != "listing" -> "بيحمّل تعليقات… (" + n + " تعليق ظاهر · سكرول: " + why + ")"
+                    batchKind == "post" -> "بسكرول في التعليقات… (" + n + " تعليق ظاهر · " + why + ")"
+                    else -> "بسكرول" + (if (batchWhere.isEmpty()) "" else " في " + batchWhere) +
+                        "… (" + n + " بوست ظاهر · " + why + ")"
+                }
             )
             CollectJob.Next.IGNORE -> {}
         }
@@ -1873,7 +1889,7 @@ class MainActivity : Activity() {
         if (batchRows.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("مفيش تعليقات")
-                .setMessage(CollectJob.summary(batchPosts, 0, "noposts", batchWhere))
+                .setMessage(CollectJob.summary(batchPosts, 0, if (batchKind == "post") "nocomments" else "noposts", batchWhere))
                 .setPositiveButton("إغلاق", null)
                 .show()
             return

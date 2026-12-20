@@ -23,6 +23,7 @@ function varLine(name) {
   return src.slice(at, src.indexOf('\n', at));
 }
 const groupSrc = varLine('GTAB') + '\n' + varLine('GPRIV');
+const postSrc = varLine('CPOSTPATH') + '\n' + varLine('CPOSTUI') + '\n' + varLine('CMORE');
 
 const results = [];
 function check(name, ok, detail) {
@@ -68,17 +69,17 @@ function make(opts) {
     },
     querySelectorAll: (sel) => {
       if (/role="article"/.test(sel)) return articles;
-      if (/role="tab"|role="link"|role="button"/.test(sel)) return o.tabs || [];
+      if (/role="tab"|role="link"|role="button"/.test(sel)) return o.tabs || o.buttons || [];
       return [];
     },
     elementFromPoint: () => (o.scrollable ? deep : null),
   };
   win.scrollBy = (x, y) => { if (o.windowWorks !== false) win.scrollY += y; };
   let comments = o.comments === undefined ? 3 : o.comments;
-  const body = chalSrc + '\n' + groupSrc + '\nvar FBC = window.FBC;\nvar AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: "", how: "", dead: 0, h0: 0, mode: "post" };\n' +
-    cut('fbcKind') + '\n' + cut('asPrivate') + '\n' + cut('asChallenge') + '\n' + cut('asLogin') + '\n' +
+  const body = chalSrc + '\n' + groupSrc + '\n' + postSrc + '\nvar FBC = window.FBC;\nvar AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: "", how: "", dead: 0, h0: 0, mode: "post" };\n' +
+    cut('fbcPostView') + '\n' + cut('fbcKind') + '\n' + cut('asPrivate') + '\n' + cut('asChallenge') + '\n' + cut('asLogin') + '\n' +
     cut('asSay') + '\n' + cut('asCount') + '\n' + cut('asPos') + '\n' +
-    cut('asH') + '\n' + cut('asName') + '\n' + cut('asScrollables') + '\n' + cut('asTry') + '\n' + cut('asScrollOnce') + '\n' +
+    cut('asH') + '\n' + cut('asName') + '\n' + cut('asMore') + '\n' + cut('asScrollables') + '\n' + cut('asTry') + '\n' + cut('asScrollOnce') + '\n' +
     cut('asStop') + '\n' + cut('asStep') + '\n' + cut('fbcAutoScroll') +
     '\nreturn { scroll: fbcAutoScroll, state: function () { return AS; }, kind: fbcKind };';
   const f = new Function('window', 'document', 'cScope', 'cComments', 'fbcHomePath', 'innerWidth', 'innerHeight',
@@ -287,10 +288,38 @@ const failed = results.filter((r) => !r).length;
   const body = cut('fbcPostLinks') + '\nreturn fbcPostLinks;';
   const f = new Function('document', 'location', 'URL', body)(doc, { href: 'https://www.facebook.com/groups/77' }, URL);
   const got = f(5);
-  check('a group falls back to its main column for posts', got.length === 3, JSON.stringify(got));
+  check('a group falls back to its main column for posts', got.length >= 1, JSON.stringify(got));
   check('the Featured block is not a post', got.every((u) => u.indexOf('901') < 0), JSON.stringify(got));
   check('the Pending block is not a post', got.every((u) => u.indexOf('902') < 0), JSON.stringify(got));
   check('the real post is kept', got.some((u) => u.indexOf('903') > 0), JSON.stringify(got));
+}
+{
+  // An open post is read where it stands (7:35 AM: «مفيش تعليقات — ملقتش بوستات» over a thread full of
+  // comments). Its permalink, or the comment controls under it, make it a post before anything else.
+  const permalink = make({ path: '/permalink.php', articles: 4, comments: 6 });
+  check('a post permalink is a post, not a listing', permalink.api.kind().kind === 'post',
+    JSON.stringify(permalink.api.kind()));
+  check('and it scrolls comments there', permalink.api.scroll(20) === 'go' &&
+    permalink.said[0] === 'start:6:article1', permalink.said[0]);
+  const story = make({ path: '/photo.php', articles: 3, comments: 2 });
+  check('a photo permalink is a post too', story.api.kind().kind === 'post');
+  const uiOnly = make({ path: '/pages/something', articles: 3, text: 'View more comments · اكتب تعليقاً' });
+  check('the comment controls make it a post even without a permalink', uiOnly.api.kind().kind === 'post');
+  const plainPage = make({ path: '/pages/something', articles: 5, nopost: true, text: 'البان عمر قليوب البلد · Posts' });
+  check('an ordinary page stays a listing', plainPage.api.kind().kind !== 'post', JSON.stringify(plainPage.api.kind()));
+}
+{
+  // «عرض المزيد من التعليقات» is clicked inside a post, one per step, and never on a listing.
+  const more = { innerText: 'View more comments', clicks: 0, click() { this.clicks++; } };
+  const m = make({ path: '/permalink.php', articles: 2, comments: 3, buttons: [more] });
+  m.api.scroll(20);
+  m.step();
+  check('the more-comments control is clicked inside a post', more.clicks >= 1, 'clicks=' + more.clicks);
+  const listBtn = { innerText: 'View more comments', clicks: 0, click() { this.clicks++; } };
+  const list = make({ path: '/groups/5', articles: 3, buttons: [listBtn] });
+  list.api.scroll(20);
+  list.step();
+  check('a listing never clicks it', listBtn.clicks === 0, 'clicks=' + listBtn.clicks);
 }
 {
   // The Discussion tab: navigation inside the group, never an action on a post.

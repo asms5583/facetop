@@ -1485,7 +1485,7 @@
   //
   // And the moment the page looks like a verification or a warning, it stops and says so: no retry,
   // no second attempt. That is the one rule that matters more than finishing the list.
-  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '', how: '', dead: 0, h0: 0, mode: 'post' };
+  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '', how: '', dead: 0, h0: 0, mode: 'post', more: 0 };
   var CHAL = /(تحقق من هويتك|تأكيد هويتك|تأكد من هويتك|التحقق من هويتك|نشاط غير معتاد|نشاط مريب|حسابك محظور|تم تقييد حسابك|تم إيقاف حسابك|أدخل الرمز|رمز التحقق|confirm your identity|verify your identity|security check|suspicious activity|unusual activity|temporarily blocked|we suspended|account restricted|enter the code|two-factor)/i;
   function asChallenge() {
     try {
@@ -1505,6 +1505,22 @@
   // block sits above them, and a closed one says so instead of showing posts.
   var GTAB = /^(discussion|النقاش|المناقشة|نقاش)$/i;
   var GPRIV = /(private group|closed group|مجموعة خاصة|مجموعه خاصه|مجموعة مغلقة|مجموعه مغلقه)/i;
+  // An open post is not a page listing: its permalink, or the comment controls under it, say so before
+  // any scope is computed. «مفيش تعليقات — ملقتش بوستات» came from treating this page as a listing.
+  // `/photo` only when it is a photo permalink, so a page's photos tab stays a listing.
+  var CPOSTPATH = /(story_fbid|\/posts\/|\/permalink|\/photo(?:\.php|\/|$)|\/videos?\/|\/reel\/|\/watch)/i;
+  var CPOSTUI = /(view more comments|view \d+ more comments|see more comments|view previous comments|view more replies|write a comment|comment as|اكتب تعليق|عرض المزيد من التعليقات|عرض التعليقات السابقة|عرض المزيد من الردود)/i;
+  function fbcPostView() {
+    try {
+      if (CPOSTPATH.test(location.pathname + (location.search || ''))) return true;
+    } catch (x) {}
+    try {
+      var m = document.querySelector('[role="main"]');
+      if (m && CPOSTUI.test((m.innerText || '').slice(0, 6000))) return true;
+    } catch (x) {}
+    return false;
+  }
+  window.__fbcPostView = fbcPostView;
   function fbcKind() {
     var kind = 'other', name = '';
     try {
@@ -1516,7 +1532,7 @@
         } catch (x) {}
       } else if (fbcHomePath()) {
         kind = 'feed';
-      } else if (cScope().el) {
+      } else if (fbcPostView() || cScope().el) {
         kind = 'post';
       }
     } catch (x) {}
@@ -1632,6 +1648,21 @@
     try { add(document.querySelector('[role="main"]')); } catch (x) {}
     return out;
   }
+  // Facebook's own «عرض المزيد من التعليقات». The run clicks nothing else, and never on a listing.
+  var CMORE = /^(view more comments|view \d+ more comments|see more comments|view previous comments|view more replies|عرض المزيد من التعليقات|عرض التعليقات السابقة|عرض المزيد من الردود|المزيد من التعليقات)$/i;
+  function asMore() {
+    try {
+      var els = document.querySelectorAll('[role="button"], span[role="button"], a[role="link"]');
+      for (var i = 0; i < els.length && i < 200; i++) {
+        var t = (els[i].innerText || els[i].textContent || '').replace(/\s+/g, ' ').trim();
+        if (!CMORE.test(t)) continue;
+        els[i].click();
+        return true;
+      }
+    } catch (x) {}
+    return false;
+  }
+
   function asTry(el, step) {
     var before = asPos(el);
     try {
@@ -1702,6 +1733,9 @@
     if (ch) { asStop('challenge', ch); return; }
     var lg = asLogin();
     if (lg) { asStop('login', lg); return; }
+    // Inside a post the comments are behind Facebook's own «عرض المزيد من التعليقات»: one click per
+    // step, capped, and only in post mode. On a listing nothing is clicked at all.
+    if (AS.mode === 'post' && AS.more < 80 && asMore()) AS.more++;
     var n = asCount();
     if (n > AS.last) { AS.last = n; AS.stall = 0; } else { AS.stall++; }
     if (AS.stall >= 4) { asStop('done', 'nomore ' + AS.how + ' h+' + Math.max(0, asH(window) - AS.h0)); return; }
@@ -1735,7 +1769,7 @@
       AS.why = fbcKind().kind;
     }
     AS.on = 1; AS.steps = 0; AS.max = Math.max(1, Math.min(200, +maxSteps || 60));
-    AS.mode = m; AS.last = -1; AS.stall = 0; AS.how = ''; AS.dead = 0; AS.h0 = asH(window);
+    AS.mode = m; AS.last = -1; AS.stall = 0; AS.how = ''; AS.dead = 0; AS.h0 = asH(window); AS.more = 0;
     asSay('start', asCount(), AS.why);
     asStep();
     return 'go';

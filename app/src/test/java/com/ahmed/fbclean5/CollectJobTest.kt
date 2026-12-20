@@ -128,4 +128,10 @@ class CollectJobTest {
         val s = CollectJob.summary(0, 0, "noposts", "جروب: CopyLine")
         assertTrue(s.contains("CopyLine"))
     }
+
+    @Test fun aPostWithNoCommentsSaysSoInsteadOfNoPosts() {
+        val s = CollectJob.summary(1, 0, "nocomments")
+        assertTrue(s.contains("مفيش تعليقات"))
+        assertFalse(s.contains("بوستات"))
+    }
 }
