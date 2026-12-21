@@ -50,6 +50,14 @@ object CollectJob {
     fun scrollPlan(kind: String): Pair<Int, Long> =
         if (kind == "post") Pair(POST_SCROLL_STEPS, POST_TIME_MS) else Pair(SCROLL_STEPS, LISTING_TIME_MS)
 
+    /**
+     * A post opened from a listing is read on its own, with the same patience and the same clicks, but
+     * on a shorter clock: four posts at twelve minutes each would be a run of an hour.
+     */
+    const val POST_READ_STEPS = 300
+    const val POST_READ_TIME_MS = 4 * 60_000L
+    fun postReadPlan(): Pair<Int, Long> = Pair(POST_READ_STEPS, POST_READ_TIME_MS)
+
     /** The post's own comment counter, read from the scroll's closing line (`t537`), 0 when unknown. */
     fun reportedTotal(reason: String?): Int {
         val m = Regex("(?:^|\\s)t(\\d+)").find(reason ?: "") ?: return 0
@@ -124,7 +132,8 @@ object CollectJob {
         state == "login" -> Next.STOP_LOGIN
         // The clock ran out: what was loaded is still read, then the run says how much of how many.
         state == "time" -> Next.STOP_TIME
-        (state == "done" || state == "stopped") && isListing -> Next.SCROLL_DONE
+        // Done on a listing moves on to the posts; done inside a post means that post is ready to read.
+        state == "done" || state == "stopped" -> Next.SCROLL_DONE
         state == "step" || state == "start" -> Next.STEP
         else -> Next.IGNORE
     }

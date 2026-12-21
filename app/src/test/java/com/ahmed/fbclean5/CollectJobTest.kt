@@ -57,8 +57,17 @@ class CollectJobTest {
         assertEquals(CollectJob.Next.SCROLL_DONE, CollectJob.onScroll("stopped", true))
     }
 
-    @Test fun aFinishedScrollInsideAPostIsNotTheEndOfTheListing() {
-        assertEquals(CollectJob.Next.IGNORE, CollectJob.onScroll("done", false))
+    @Test fun aFinishedScrollInsideAPostMeansThatPostIsReadyToRead() {
+        assertEquals(CollectJob.Next.SCROLL_DONE, CollectJob.onScroll("done", false))
+        assertEquals(CollectJob.Next.SCROLL_DONE, CollectJob.onScroll("stopped", false))
+    }
+
+    @Test fun aPostReadFromAListingHasAShorterPlanThanAStandalonePost() {
+        val read = CollectJob.postReadPlan()
+        val solo = CollectJob.scrollPlan("post")
+        assertTrue(read.first < solo.first)
+        assertTrue(read.second < solo.second)
+        assertTrue(read.first > CollectJob.SCROLL_STEPS)
     }
 
     @Test fun stepsAreJustProgress() {
