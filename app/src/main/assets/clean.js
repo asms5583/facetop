@@ -2316,32 +2316,33 @@
     var out = [], seen = {};
     var lim = Math.max(1, Math.min(8, +max || 4));
     try {
-      var arts = document.querySelectorAll('[role="feed"] [role="article"]');
-      // A group's discussion is not always inside [role="feed"]: fall back to the articles in the
-      // page's main column. The Featured block above them is not the discussion and is skipped by
-      // its own heading, so a "Featured" post never becomes one of the posts the run opens.
-      if (!arts.length) {
-        // Every top-level article on the page, not only those under [role="feed"] or [role="main"]: a
-        // profile keeps its posts in a container of its own, and looking in two places only found none.
-        var all = document.querySelectorAll('[role="article"]'), keep = [];
-        for (var q = 0; q < all.length; q++) {
-          var near = '';
-          try {
-            var par = all[q].parentElement, n2 = 0;
-            while (par && n2 < 4) {
-              var hd = par.querySelector && par.querySelector('h1,h2,h3,[role="heading"]');
-              if (hd) { near = (hd.innerText || '').trim(); break; }
-              par = par.parentElement; n2++;
-            }
-          } catch (x) {}
-          // Featured and the admin's Pending queue are not the group's discussion: they sit above it
-          // and would otherwise be opened as if they were posts.
-          if (/^(featured|مميز|مميّز|pending|pending posts|منشورات قيد الانتظار|قيد الانتظار|في انتظار الموافقة)$/i.test(near)) continue;
-          try { if (all[q].parentElement && all[q].parentElement.closest('[role="article"]')) continue; } catch (x) {}
-          keep.push(all[q]);
-        }
-        arts = keep;
+      // Every article worth checking, in one list, whatever container it sits in: the feed's first, then
+      // every other top-level article on the page. The old code widened only when the feed held NOTHING,
+      // so a page with three linkless feed articles never looked at the ten that carried the permalinks.
+      var feed = document.querySelectorAll('[role="feed"] [role="article"]');
+      var all = document.querySelectorAll('[role="article"]');
+      var arts = [], added = [];
+      function push(a) {
+        for (var z = 0; z < added.length; z++) if (added[z] === a) return;
+        added.push(a); arts.push(a);
       }
+      function usable(a) {
+        try { if (a.parentElement && a.parentElement.closest('[role="article"]')) return false; } catch (x) {}
+        // Featured and the admin's Pending queue are not the discussion.
+        var near = '';
+        try {
+          var par = a.parentElement, n2 = 0;
+          while (par && n2 < 4) {
+            var hd = par.querySelector && par.querySelector('h1,h2,h3,[role="heading"]');
+            if (hd) { near = (hd.innerText || '').trim(); break; }
+            par = par.parentElement; n2++;
+          }
+        } catch (x) {}
+        if (/^(featured|مميز|مميّز|pending|pending posts|منشورات قيد الانتظار|قيد الانتظار|في انتظار الموافقة)$/i.test(near)) return false;
+        return true;
+      }
+      for (var f = 0; f < feed.length; f++) if (usable(feed[f])) push(feed[f]);
+      for (var q = 0; q < all.length; q++) if (usable(all[q])) push(all[q]);
       for (var i = 0; i < arts.length && out.length < lim; i++) {
         var a = arts[i];
         try { if (a.parentElement && a.parentElement.closest('[role="article"]')) continue; } catch (x) {}

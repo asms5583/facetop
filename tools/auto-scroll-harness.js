@@ -447,6 +447,33 @@ function make(opts) {
   check('a profile outside both containers still yields its posts', f.length === 2, JSON.stringify(f));
 }
 {
+  // The shape the phone's probe reported (3:10 PM): 13 articles, only 3 inside the feed, none of those
+  // three carrying a permalink, and 8 valid time links among the other ten. The feed being non-empty
+  // used to stop the scan there, so the run found nothing while the links were on the page.
+  const link = (href) => ({ getAttribute: () => href });
+  const art = (hrefs) => ({ parentElement: null, querySelectorAll: (sel) => (sel === 'a[href]' ? hrefs.map(link) : []) });
+  const feedArts = [art(['/someone/photos/1']), art([]), art(['/someone/about'])];
+  const others = [];
+  for (let i = 0; i < 8; i++) others.push(art(['/albansaqr/posts/pfbid' + i]));
+  others.push(art(['/someone/photos/2']));
+  others.push(art([]));
+  const doc = {
+    querySelectorAll: (sel) => {
+      if (/\[role="feed"\] \[role="article"\]/.test(sel)) return feedArts;
+      if (/^\[role="article"\]$/.test(sel)) return feedArts.concat(others);
+      return [];
+    },
+    querySelector: () => null,
+    href: 'https://www.facebook.com/omarzabdy',
+  };
+  const got = new Function('document', 'location', 'URL',
+    postSrc + '\n' + cut('cPostUrl') + '\n' + cut('fbcPostLinks') + '\nreturn fbcPostLinks;')(
+    doc, { href: 'https://www.facebook.com/omarzabdy', pathname: '/omarzabdy', search: '' }, URL)(8);
+  check('the posts outside the feed are scanned too', got.length === 8, JSON.stringify(got));
+  check('and the eight time links come back', got.filter((u) => u.indexOf('/posts/pfbid') > 0).length === 8,
+    JSON.stringify(got));
+}
+{
   // The Discussion tab: navigation inside the group, never an action on a post.
   function tabMake(tabs) {
     const body = groupSrc + '\n' + cut('fbcGroupTab');
