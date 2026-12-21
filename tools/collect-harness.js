@@ -247,6 +247,51 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
   ]);
   check('a reply is not swallowed by its comment', kept.length === 2, JSON.stringify(kept.map((x) => x.r)));
 }
+// The name glued to the front of a comment (12:36 PM): the CSV said the page's name as the commenter and
+// put the real name at the start of the text.
+{
+  function N4(tag, own, kids) {
+    const n = { tag: tag, tagName: tag.toUpperCase(), own: own || '', kids: kids || [], parentElement: null, attrs: {} };
+    n.kids.forEach((k) => { k.parentElement = n; });
+    Object.defineProperty(n, 'innerText', { get: () => n.own || n.kids.map((k) => k.innerText).join(' ') });
+    Object.defineProperty(n, 'children', { get: () => n.kids });
+    Object.defineProperty(n, 'firstElementChild', { get: () => n.kids[0] || null });
+    n.getAttribute = () => null;
+    n.contains = (o) => { for (let x = o; x; x = x.parentElement) if (x === n) return true; return false; };
+    n.all = () => { const r = []; (function w(e) { e.kids.forEach((k) => { r.push(k); w(k); }); })(n); return r; };
+    n.querySelectorAll = (sel) => {
+      if (sel === 'a[role="link"], a[href]') return n.all().filter((e) => e.tag === 'a');
+      const tags = /^[a-z, ]+$/.test(sel) ? sel.split(',').map((x) => x.trim()) : null;
+      return tags ? n.all().filter((e) => tags.indexOf(e.tag) >= 0) : [];
+    };
+    return n;
+  }
+  const page = 'البان عمر قليوب البلد';
+  const header = N4('div', '', [N4('a', page)]);
+  const comment = N4('div', '', [
+    N4('a', page),
+    N4('div', 'جيهان سويلم تقدرى تشرفينا حضرتك وتتاكدى بنفسك'),
+    N4('span', 'Reply')
+  ]);
+  const post = N4('div', '', [header, comment]);
+  const doc = {
+    querySelectorAll: (sel) => {
+      if (sel === '[role="article"]') return [post];
+      if (/^[a-z, ]+$/.test(sel)) return post.all().filter((e) => sel.split(',').map((x) => x.trim()).indexOf(e.tag) >= 0);
+      return [];
+    },
+    querySelector: () => null,
+    body: { innerText: '' },
+  };
+  const fx = new Function('document', 'location', 'window', block +
+    '\nreturn { cByText: cByText, cPageAuthor: cPageAuthor };')(
+    doc, { pathname: '/omarzabdy/posts/pfbid', search: '' }, { innerHeight: 800 });
+  const L = fx.cByText(post);
+  check('the page name is not taken as the commenter', L.length === 1 && L[0].a === 'جيهان سويلم',
+    JSON.stringify(L.map((x) => ({ a: x.a, t: x.t }))));
+  check('and the comment text is the comment alone', L.length === 1 &&
+    L[0].t === 'تقدرى تشرفينا حضرتك وتتاكدى بنفسك', L[0] && L[0].t);
+}
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');
 process.exit(passed === results.length ? 0 : 1);

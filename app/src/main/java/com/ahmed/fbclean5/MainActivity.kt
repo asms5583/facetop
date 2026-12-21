@@ -1133,6 +1133,7 @@ class MainActivity : Activity() {
     private var batchPosts = 0
     private var batchMax = CollectJob.DEFAULT_POSTS
     private var batchDlg: AlertDialog? = null
+    private var batchMsgView: TextView? = null
     private var batchStopped = "done"
     /** The group or page being read, for the dialog and the closing summary. */
     private var batchWhere = ""
@@ -1630,6 +1631,21 @@ class MainActivity : Activity() {
         } catch (e: Exception) { show(web.url ?: "") }
     }
 
+    /** What he is on, in three words: a long URL in a dialog is unreadable and pushes the buttons off. */
+    private fun shortTarget(url: String?): String {
+        val u = (url ?: "").trim()
+        if (u.isEmpty()) return "الصفحة اللي انت عليها"
+        val path = try { java.net.URI(u).path ?: "" } catch (e: Exception) { "" }
+        val segs = path.split('/').filter { it.isNotEmpty() }
+        val owner = segs.firstOrNull() ?: ""
+        return when {
+            CollectJob.isPostUrl(u) -> if (owner.isEmpty() || owner == "permalink.php") "بوست" else "بوست على " + owner
+            segs.firstOrNull() == "groups" -> "جروب"
+            owner.isEmpty() -> "الصفحة اللي انت عليها"
+            else -> "صفحة " + owner
+        }
+    }
+
     private fun batchAsk(here: String) {
         val input = EditText(this).apply {
             hint = "لينك الصفحة أو الجروب أو البوست"
@@ -1637,10 +1653,10 @@ class MainActivity : Activity() {
             setTextColor(0xFF000000.toInt())
         }
         AlertDialog.Builder(this)
-            .setTitle("اجمع تعليقات صفحة أو جروب")
-            .setMessage("هفتح الصفحة، أسكرول بالراحة، وأفتح أول " + CollectJob.DEFAULT_POSTS +
-                " بوستات وأقرا تعليقاتهم. قراءة بس - مفيش نشر ولا تفاعل. ولو فيسبوك طلب تحقق هقف فورًا.\n\n" +
-                "الصفحه اللي انت عليها دلوقتي: " + (if (here.isEmpty()) "(مقدرتش أقراها)" else here))
+            .setTitle("اجمع التعليقات")
+            .setMessage("هسكرول بالراحة وأقرا التعليقات - قراءة بس، مفيش نشر ولا تفاعل.\n" +
+                "اللي انت عليه: " + shortTarget(here) + "\n" +
+                "لو فيسبوك طلب تحقق هقف فورًا.")
             .setView(android.widget.FrameLayout(this).apply { addView(input) })
             .setPositiveButton("ابدأ") { _, _ ->
                 val url = CollectJob.usableUrl(input.text?.toString())
@@ -1850,16 +1866,31 @@ class MainActivity : Activity() {
 
     private fun showBatchDialog() {
         try { batchDlg?.dismiss() } catch (_: Exception) {}
+        // The body scrolls and the button stays put: a long message used to push "وقف" off the screen.
+        val tv = TextView(this).apply {
+            setPadding(48, 32, 48, 32)
+            textSize = 17f
+            setTextColor(0xFF000000.toInt())
+            text = "بفتح الصفحة…"
+        }
+        val sv = ScrollView(this).apply { addView(tv) }
+        batchMsgView = tv
         batchDlg = AlertDialog.Builder(this)
             .setTitle("بجمع التعليقات")
-            .setMessage("بفتح الصفحة…")
+            .setView(sv)
             .setNegativeButton("وقف") { _, _ -> batchStop("him") }
             .setCancelable(false)
-            .show()
+            .create()
+        batchDlg?.show()
+        // Cap the body so the button is always on screen.
+        try {
+            val h = (resources.displayMetrics.heightPixels * 0.38).toInt()
+            sv.layoutParams = sv.layoutParams.apply { height = h }
+        } catch (_: Exception) {}
     }
 
     private fun batchSay(msg: String) {
-        try { batchDlg?.setMessage(msg) } catch (_: Exception) {}
+        try { batchMsgView?.text = msg } catch (_: Exception) {}
     }
 
     /** Every page load during a run comes through here, so the run can never wander off. */
@@ -2091,8 +2122,8 @@ class MainActivity : Activity() {
             return
         }
         if (batchRows.isNotEmpty()) exportRaw()
-        else Toast.makeText(this, CollectJob.summary(batchPosts, 0, why, batchWhere, batchTotal) +
-            reportLines() + (if (batchProbe.isEmpty()) "" else "\n" + batchProbe), Toast.LENGTH_LONG).show()
+        else Toast.makeText(this, CollectJob.summary(batchPosts, 0, why, batchWhere, batchTotal),
+            Toast.LENGTH_LONG).show()
     }
 
     private fun batchFinish() {
@@ -2104,13 +2135,16 @@ class MainActivity : Activity() {
         batchDlg = null
         Log.event(this, "batch-done id=" + launchId + " posts=" + batchPosts + " rows=" + batchRows.size +
             " kind=" + batchKind + " whyKind=" + batchWhy + " links=" + batchLinks)
+        Log.event(this, "batch-detail id=" + launchId + " total=" + batchTotal + " fallback=" + batchFallback +
+            reportLines().replace("\n", " "))
         if (batchRows.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("مفيش تعليقات")
                 .setMessage(CollectJob.summary(batchPosts, 0,
                     if (batchTimeCapped) "timecap" else if (batchKind == "post") "nocomments" else "noposts",
-                    batchWhere, batchTotal) + reportLines() +
-                    (if (batchProbe.isEmpty()) "" else "\n\n" + batchProbe))
+                    batchWhere, batchTotal) +
+                    (if (batchProbe.isEmpty()) "" else "\n" + batchProbe) +
+                    "\n(التفاصيل الكاملة في سجل التطبيق)")
                 .setPositiveButton("إغلاق", null)
                 .show()
             return
@@ -2139,8 +2173,9 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this)
                 .setTitle("خلصت")
                 .setMessage(CollectJob.summary(batchPosts, batchRows.size, batchStopped, batchWhere, batchTotal) +
-                    "\n\n" + countsLine() + reportLines() +
-                    "\n\nالملف فيه كل تعليق زي ما اتقري: لينك البوست، صاحب التعليق، التاريخ، النص - من غير أي فلترة.")
+                    "\n" + countsLine() +
+                    (if (batchTotal > 0) "\nقرأت " + batchRows.size + " من " + batchTotal else "") +
+                    "\n(التفاصيل الكاملة في سجل التطبيق)")
                 .setPositiveButton("ابعت الملف") { _, _ -> startActivity(Intent.createChooser(i, "ابعت ملف التعليقات")) }
                 .setNegativeButton("إغلاق", null)
                 .show()
@@ -2155,7 +2190,6 @@ class MainActivity : Activity() {
             val f = java.io.File(cacheDir, "facetop-comments.csv")
             val prices = o.optJSONArray("prices") ?: org.json.JSONArray()
             f.outputStream().bufferedWriter(Charsets.UTF_8).use { w ->
-                w.write("\uFEFF")
                 w.write("السعر,الوحدة,المنطقة,صاحب التعليق,التعليق\n")
                 for (i in 0 until prices.length()) {
                     val p = prices.optJSONObject(i) ?: continue

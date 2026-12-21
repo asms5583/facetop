@@ -150,7 +150,6 @@ object CollectJob {
     /** The raw export: one row per comment, post link first, then who said it, when, and what. */
     fun csv(rows: List<RawComment>): String {
         val sb = StringBuilder()
-        sb.append('\uFEFF')
         sb.append("لينك البوست,صاحب التعليق,التاريخ,التعليق,المصدر,النوع\n")
         for (r in rows) {
             sb.append(csvCell(r.postUrl)).append(',')

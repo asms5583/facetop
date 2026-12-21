@@ -1433,8 +1433,45 @@
     }
     return out;
   }
+  // A comment's row often begins with the commenter's own name glued to the text, and the name we picked
+  // was the post's author - so the CSV said the page's name as the commenter and put the real name at the
+  // front of the comment. When the author we have is the page's own, the leading name is split off.
+  var CNAME_STOP = /^(سعر|السعر|كيلو|الكيلو|جنيه|متاح|عندنا|النهاردة|لتر|علبة|كرتونة|شيكارة|طن|كجم|موجود|متوفر|كام|بكام)$/i;
+  function cPageAuthor() {
+    try {
+      var arts = document.querySelectorAll('[role="article"]');
+      for (var i = 0; i < arts.length && i < 6; i++) {
+        try { if (arts[i].parentElement && arts[i].parentElement.closest('[role="article"]')) continue; } catch (x) {}
+        var s = arts[i].querySelectorAll('strong, h3, h4, a[role="link"]');
+        for (var j = 0; j < s.length && j < 8; j++) { var t = cText(s[j]); if (cNameOk(t)) return t; }
+      }
+    } catch (x) {}
+    return '';
+  }
+  function cUnstickName(it, pageName) {
+    try {
+      var t = (it.t || '').trim();
+      if (!t || t.length < 12) return it;
+      if (it.a && pageName && it.a !== pageName) return it;   // a name of its own: leave it alone
+      // The post's own author can also be glued to the front of the comment.
+      if (pageName && t.indexOf(pageName) === 0) t = t.slice(pageName.length).replace(/^\s+/, '');
+      // Two words at the front, then the comment: a name, not a price line.
+      var words = t.split(/\s+/);
+      if (words.length < 4) return it;
+      var head = words[0] + ' ' + words[1];
+      var rest = words.slice(2).join(' ');
+      if (head.length < 4 || head.length > 40 || rest.length < 8) return it;
+      if (CNAME_STOP.test(words[0]) || /\d/.test(head)) return it;
+      if (!/^[\u0600-\u06FFa-zA-Z][\u0600-\u06FFa-zA-Z\s.'-]*$/.test(head)) return it;
+      it.a = head;
+      it.t = rest.slice(0, 600);
+    } catch (x) {}
+    return it;
+  }
+
   function cByText(scope) {
     var out = [], seen = {}, nodes = cReplyNodes(scope), i, j, blocks = [];
+    var pageName = cPageAuthor();
     function climb(node) {
       var blk = node, p = node.parentElement, guard = 0;
       while (p && p !== scope && guard < 14) {
@@ -1455,7 +1492,7 @@
         raw = raw.replace(/(^|\s)(like|reply|share|author|top fan|أعجبني|رد|ردّ|مشاركة|مؤلف)(?=\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
         it.t = raw.slice(0, 600);
       }
-      return it;
+      return cUnstickName(it, pageName);
     }
     // A block that holds exactly one reply control is one row. The climb stops there.
     for (i = 0; i < nodes.length && out.length < 3000; i++) {
