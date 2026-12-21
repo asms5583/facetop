@@ -2175,6 +2175,7 @@ class MainActivity : Activity() {
                 .setMessage(CollectJob.summary(batchPosts, batchRows.size, batchStopped, batchWhere, batchTotal) +
                     "\n" + countsLine() +
                     (if (batchTotal > 0) "\nقرأت " + batchRows.size + " من " + batchTotal else "") +
+                    (if (batchFallback) "\nجمعت من البوست اللي على الشاشة — للأدق، افتح البوست نفسه وشغّل الجامع من جواه" else "") +
                     "\n(التفاصيل الكاملة في سجل التطبيق)")
                 .setPositiveButton("ابعت الملف") { _, _ -> startActivity(Intent.createChooser(i, "ابعت ملف التعليقات")) }
                 .setNegativeButton("إغلاق", null)
