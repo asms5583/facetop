@@ -1434,18 +1434,20 @@
     return out;
   }
   function cByText(scope) {
-    var out = [], seen = {}, nodes = cReplyNodes(scope), i, j;
-    for (i = 0; i < nodes.length && out.length < 3000; i++) {
-      // The largest ancestor that holds this Reply and no other one is this comment's own row; the
-      // block that also holds its replies holds several, so the climb stops below it.
-      var blk = nodes[i], p = nodes[i].parentElement, guard = 0;
+    var out = [], seen = {}, nodes = cReplyNodes(scope), i, j, blocks = [];
+    function climb(node) {
+      var blk = node, p = node.parentElement, guard = 0;
       while (p && p !== scope && guard < 14) {
         var cnt = 0;
         for (j = 0; j < nodes.length; j++) { try { if (p.contains(nodes[j])) cnt++; } catch (x) {} }
         if (cnt !== 1 || cText(p).length > 1500) break;
         blk = p; p = p.parentElement; guard++;
       }
+      return blk;
+    }
+    function take(blk) {
       var it = cExtract(blk);
+      it.r = cIsNestedRow(blk, scope);
       if (!it.t) {
         var raw = cText(blk);
         if (it.a) raw = raw.split(it.a).join(' ');
@@ -1453,7 +1455,35 @@
         raw = raw.replace(/(^|\s)(like|reply|share|author|top fan|أعجبني|رد|ردّ|مشاركة|مؤلف)(?=\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
         it.t = raw.slice(0, 600);
       }
+      return it;
+    }
+    // A block that holds exactly one reply control is one row. The climb stops there.
+    for (i = 0; i < nodes.length && out.length < 3000; i++) {
+      var blk = climb(nodes[i]);
+      if (blk === nodes[i]) continue;              // nothing above it yet: pass two
+      var it = take(blk);
+      var before = out.length;
       cPush(out, seen, it);
+      if (out.length > before) blocks.push(blk);
+    }
+    // A comment that holds its own replies has more than one reply control above it, so pass one stops
+    // at the control itself. Take the largest ancestor under 1500 characters instead, and strip from it
+    // the text of every row already kept inside it - those are its replies, not its words.
+    for (i = 0; i < nodes.length && out.length < 3000; i++) {
+      if (climb(nodes[i]) !== nodes[i]) continue;
+      var b2 = nodes[i], p2 = nodes[i].parentElement, g2 = 0;
+      while (p2 && p2 !== scope && g2 < 14 && cText(p2).length <= 1500) { b2 = p2; p2 = p2.parentElement; g2++; }
+      var it2 = take(b2);
+      for (j = 0; j < out.length; j++) {
+        if (!blocks[j] || !out[j].t) continue;
+        var inside = false;
+        try { inside = b2.contains(blocks[j]); } catch (x) {}
+        if (inside) it2.t = it2.t.split(out[j].t).join(' ').replace(/\s+/g, ' ').trim();
+      }
+      if (!it2.t) continue;
+      var was = out.length;
+      cPush(out, seen, it2);
+      if (out.length > was) blocks.push(b2);
     }
     return out;
   }
@@ -1532,6 +1562,8 @@
       var t = list[i].t || '', swallowed = false;
       for (j = 0; j < list.length; j++) {
         if (i === j) continue;
+        // Only rows of the same level: a comment holds its replies, and that is not a swallow.
+        if (!!list[i].r !== !!list[j].r) continue;
         var o = list[j].t || '';
         if (o.length >= 8 && t.length >= o.length * 2 && t.indexOf(o) >= 0) { swallowed = true; break; }
       }
@@ -1540,18 +1572,39 @@
     return out.length ? out : list;
   }
 
+  // A row that sits inside another row is a reply, not a comment. Counting them together is what makes
+  // "15 comments" and "4 comments" come out wrong.
+  function cIsNestedRow(blk, scope) {
+    var p = blk && blk.parentElement, guard = 0;
+    while (p && p !== scope && guard < 8) {
+      var rn = [];
+      try { rn = cReplyNodes(p); } catch (x) {}
+      for (var i = 0; i < rn.length; i++) {
+        var inside = false;
+        try { inside = blk.contains(rn[i]); } catch (x) {}
+        if (!inside) return 1;
+      }
+      p = p.parentElement; guard++;
+    }
+    return 0;
+  }
+
   function cComments(scope) {
     var tries = [
       ['aria', cByAria], ['article', cByArticle], ['loose', cByLoose], ['data', cByData], ['shape', cByShape], ['text', cByText]
     ];
-    var counts = [];
+    // Every strategy runs and the one that found the MOST comments wins. Stopping at the first that
+    // found anything is what turned four comments into one: cByAria saw a single labelled comment and
+    // answered, while the text strategy would have found all four.
+    var counts = [], best = null, bestN = 0, bestHow = 'none';
     for (var i = 0; i < tries.length; i++) {
       var list = [];
       try { list = tries[i][1](scope) || []; } catch (x) { list = []; }
       counts.push(tries[i][0] + '=' + list.length);
-      if (list.length > 0) return { list: cDropContained(list), how: tries[i][0], counts: counts.join(',') };
+      if (list.length > bestN) { bestN = list.length; best = list; bestHow = tries[i][0]; }
     }
-    return { list: [], how: 'none', counts: counts.join(',') };
+    if (!best || !best.length) return { list: [], how: 'none', counts: counts.join(',') };
+    return { list: cDropContained(best), how: bestHow, counts: counts.join(',') };
   }
   var GOV = ['القاهرة','الجيزة','القليوبية','الشرقية','المنوفية','الدقهلية','الغربية','البحيرة','الإسكندرية','اسكندرية','كفر الشيخ','دمياط','بورسعيد','الإسماعيلية','السويس','شمال سيناء','جنوب سيناء','الفيوم','بني سويف','المنيا','أسيوط','سوهاج','قنا','الأقصر','أسوان','البحر الأحمر','الوادي الجديد','مطروح','بنها','شبرا','طنطا','الزقازيق','المنصورة','دمنهور','شبين','قويسنا','أشمون','الباجور','منوف','السادات','الخانكة','قليوب','طوخ','كفر شكر','بلبيس','أبو حماد','ميت غمر','دكرنس','طلخا','المحلة','كفر الزيات','بسيون','سمنود','إيتاي البارود','كفر الدوار','أبو المطامير','الرحمانية','المراغة','طهطا','جرجا','البلينا','أخميم','دشنا','فرشوط','أبنود','قفط','إسنا','أرمنت','إدفو','كوم أمبو','نصر النوبة','دراو','الشيخ زايد','6 أكتوبر','مدينة نصر','المعادي','حلوان','شبرا الخيمة','عين شمس','المرج','الزمالك','المهندسين','الدقي','الهرم','فيصل','إمبابة','بولاق','السيدة زينب','مصر القديمة','حدائق القبة','العباسية','التحرير','وسط البلد'];
   function cPrices(list) {
@@ -1750,7 +1803,7 @@
   //
   // And the moment the page looks like a verification or a warning, it stops and says so: no retry,
   // no second attempt. That is the one rule that matters more than finishing the list.
-  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '', how: '', dead: 0, h0: 0, mode: 'post', more: 0, t0: 0, tmax: 0, stallMax: 4, scope: null };
+  var AS = { on: 0, steps: 0, max: 0, last: -1, stall: 0, timer: 0, why: '', how: '', dead: 0, h0: 0, mode: 'post', more: 0, t0: 0, tmax: 0, stallMax: 4, scope: null, patient: 0 };
   var CHAL = /(تحقق من هويتك|تأكيد هويتك|تأكد من هويتك|التحقق من هويتك|نشاط غير معتاد|نشاط مريب|حسابك محظور|تم تقييد حسابك|تم إيقاف حسابك|أدخل الرمز|رمز التحقق|confirm your identity|verify your identity|security check|suspicious activity|unusual activity|temporarily blocked|we suspended|account restricted|enter the code|two-factor)/i;
   function asChallenge() {
     try {
@@ -2046,9 +2099,19 @@
       if (AS.more < budget && asMore()) AS.more++;
     }
     var n = asCount();
-    var tail = ' h+' + Math.max(0, asH(window) - AS.h0) + ' k' + AS.more + ' t' + cPostTotal();
+    var total = cPostTotal();
+    var tail = ' h+' + Math.max(0, asH(window) - AS.h0) + ' k' + AS.more + ' t' + total + ' p' + AS.patient;
     if (AS.tmax && Date.now() - AS.t0 > AS.tmax) { asStop('time', 'cap' + tail); return; }
-    if (n > AS.last) { AS.last = n; AS.stall = 0; } else { AS.stall++; }
+    // A post that says it holds more comments than are on screen is still loading them, and stopping on
+    // silence would be the run giving up on Facebook rather than on the page. While the counter is ahead
+    // of the screen, a quiet step is not a stall - it is a wait - bounded so a wrong counter cannot keep
+    // the run going for ever. The first three steps are always a grace period: the comments on mobile
+    // arrive after the post is drawn.
+    if (n > AS.last) { AS.last = n; AS.stall = 0; }
+    else if (AS.mode === 'post' && (AS.steps < 3 || (total > n && AS.patient < 40))) {
+      if (total > n) AS.patient++;
+      AS.stall = 0;
+    } else { AS.stall++; }
     if (AS.stall >= AS.stallMax) { asStop('done', 'nomore ' + AS.how + tail); return; }
     if (AS.steps >= AS.max) { asStop('done', 'max ' + AS.how + tail); return; }
     var moved = asScrollOnce();
@@ -2057,7 +2120,8 @@
     // The dialog gets the truth every step: which rung moved the page, how far the document has grown,
     // and whether the last attempt moved anything at all.
     asSay('step', n, (AS.how || '?') + (moved ? '+' : '-') + ' h+' + Math.max(0, asH(window) - AS.h0) +
-      ' s' + AS.steps + ' k' + AS.more + (AS.mode === 'post' ? ' t' + cPostTotal() : ''));
+      ' s' + AS.steps + ' k' + AS.more +
+      (AS.mode === 'post' ? ' t' + cPostTotal() + (AS.patient > 0 ? ' p' + AS.patient : '') : ''));
     if (AS.dead >= 3) { asStop('noscroll', 'tried window,container,into,wheel h+' + Math.max(0, asH(window) - AS.h0)); return; }
     AS.timer = setTimeout(asStep, 1500);
   }
@@ -2081,7 +2145,7 @@
       AS.why = fbcKind().kind;
     }
     AS.on = 1; AS.steps = 0; AS.max = Math.max(1, Math.min(200, +maxSteps || 60));
-    AS.mode = m; AS.last = -1; AS.stall = 0; AS.how = ''; AS.dead = 0; AS.h0 = asH(window); AS.more = 0; AS.scope = null;
+    AS.mode = m; AS.last = -1; AS.stall = 0; AS.how = ''; AS.dead = 0; AS.h0 = asH(window); AS.more = 0; AS.scope = null; AS.patient = 0;
     // A post is given the wall clock it needs and a stall rule of three; a listing keeps its short run.
     AS.t0 = Date.now(); AS.tmax = Math.max(0, +timeMs || 0);
     AS.stallMax = (m === 'post') ? 3 : 4;

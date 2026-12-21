@@ -357,7 +357,7 @@ function make(opts) {
   clock.step();
   const capLine = clock.said[clock.said.length - 1];
   check('the clock ends the run', capLine.indexOf('time:') === 0, capLine);
-  check('and the counter is in the closing line', / t537$/.test(capLine), capLine);
+  check('and the counter is in the closing line', / t537 p\d+$/.test(capLine), capLine);
 
   const b3 = btn();
   const stall = make({ path: '/permalink.php', articles: 2, comments: 7, buttons: [b3] });
@@ -400,6 +400,30 @@ function make(opts) {
   check('with no owner it becomes a permalink.php', built2[0] === 'https://www.facebook.com/permalink.php?story_fbid=999', built2[0]);
   const none = mkLinks([{ parentElement: null, querySelectorAll: () => [] }]);
   check('a post with no link at all is skipped', none.length === 0, JSON.stringify(none));
+}
+{
+  // The comments arrive after the post is drawn (5:39 PM: one comment read on a post that shows more).
+  // A post whose own counter is ahead of the screen is still loading, so a quiet step is a wait.
+  const b = () => ({ innerText: 'View more comments', clicks: 0, click() { this.clicks++; } });
+  const slow = make({ path: '/permalink.php', articles: 2, comments: 1, total: 537, buttons: [b()] });
+  slow.api.scroll(900, 'post', 600000);
+  for (let i = 0; i < 8; i++) slow.step();
+  const lastSlow = slow.said[slow.said.length - 1];
+  check('a post whose counter is ahead is not abandoned', lastSlow.indexOf('step:') === 0, lastSlow);
+  check('and the wait is counted in the line', / p\d+$/.test(lastSlow) && Number(lastSlow.split(' p')[1]) > 0, lastSlow);
+
+  const quiet = make({ path: '/permalink.php', articles: 2, comments: 1, total: 0, buttons: [b()] });
+  quiet.api.scroll(900, 'post', 600000);
+  for (let i = 0; i < 8; i++) quiet.step();
+  const lastQuiet = quiet.said[quiet.said.length - 1];
+  check('with no counter it still stops on silence', lastQuiet.indexOf('done:') === 0 && lastQuiet.indexOf('nomore') > 0, lastQuiet);
+
+  const grace = make({ path: '/permalink.php', articles: 2, comments: 0, total: 0, buttons: [b()] });
+  grace.api.scroll(900, 'post', 600000);
+  grace.step();
+  grace.step();
+  check('the first steps are a grace period, not a stall', grace.said[grace.said.length - 1].indexOf('step:') === 0,
+    grace.said[grace.said.length - 1]);
 }
 {
   // The Discussion tab: navigation inside the group, never an action on a post.

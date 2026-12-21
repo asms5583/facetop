@@ -20,7 +20,7 @@ function mk(arts, hasMain, path, vh) {
   };
   const loc = { pathname: path, search: '' };
   return new Function('document', 'location', 'window', block +
-    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope, cScopeBest: cScopeBest, cOnScreen: cOnScreen, cByText: cByText, cReplyNodes: cReplyNodes, cComments: cComments, cHasReplyWord: cHasReplyWord, cDropContained: cDropContained };')(doc, loc, { innerHeight: vh || 0 });
+    '\nreturn { cPrices: cPrices, cIsReplyText: cIsReplyText, cLooksTime: cLooksTime, cNameOk: cNameOk, cScope: cScope, cScopeBest: cScopeBest, cOnScreen: cOnScreen, cByText: cByText, cReplyNodes: cReplyNodes, cComments: cComments, cHasReplyWord: cHasReplyWord, cDropContained: cDropContained, cIsNestedRow: cIsNestedRow };')(doc, loc, { innerHeight: vh || 0 });
 }
 const f = mk([], false, '/');
 const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
@@ -144,6 +144,7 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
     n.contains = (o) => { for (let x = o; x; x = x.parentElement) if (x === n) return true; return false; };
     n.all = () => { const r = []; (function w(e) { e.kids.forEach((k) => { r.push(k); w(k); }); })(n); return r; };
     n.querySelectorAll = (sel) => {
+      if (sel === '[aria-label]') return n.all().filter((e) => 'aria-label' in e.attrs);
       const tags = /^[a-z, ]+$/.test(sel) ? sel.split(',').map((x) => x.trim()) : null;
       return tags ? n.all().filter((e) => tags.indexOf(e.tag) >= 0) : [];
     };
@@ -188,6 +189,63 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
   const long = { a: 'B', w: '2w', t: 'سعر 40 جنيه للكيلو النهاردة' };
   check('a short price inside a longer one is not treated as a swallow',
     fx.cDropContained([short, long]).length === 2, JSON.stringify(fx.cDropContained([short, long]).map((x) => x.t)));
+}
+// The strategy that found the most comments wins (11:26 AM: four comments came back as one).
+{
+  function N2(tag, own, kids, attrs) {
+    const n = { tag: tag, tagName: tag.toUpperCase(), own: own || '', kids: kids || [], parentElement: null, attrs: attrs || {} };
+    n.kids.forEach((k) => { k.parentElement = n; });
+    Object.defineProperty(n, 'innerText', { get: () => n.own || n.kids.map((k) => k.innerText).join(' ') });
+    Object.defineProperty(n, 'children', { get: () => n.kids });
+    Object.defineProperty(n, 'firstElementChild', { get: () => n.kids[0] || null });
+    n.getAttribute = (a) => (a in n.attrs ? n.attrs[a] : null);
+    n.contains = (o) => { for (let x = o; x; x = x.parentElement) if (x === n) return true; return false; };
+    n.all = () => { const r = []; (function w(e) { e.kids.forEach((k) => { r.push(k); w(k); }); })(n); return r; };
+    n.querySelectorAll = (sel) => {
+      if (sel === '[aria-label]') return n.all().filter((e) => 'aria-label' in e.attrs);
+      const tags = /^[a-z, ]+$/.test(sel) ? sel.split(',').map((x) => x.trim()) : null;
+      return tags ? n.all().filter((e) => tags.indexOf(e.tag) >= 0) : [];
+    };
+    return n;
+  }
+  const row2 = (name, text) => N2('div', '', [N2('span', name), N2('div', text), N2('span', '6w'), N2('span', 'Like'), N2('span', 'Reply')]);
+  const labelled = N2('div', '', [N2('span', 'Gehan'), N2('div', 'تعليق واحد بس عليه label')], { 'aria-label': 'Comment by Gehan' });
+  const post = N2('div', '', [labelled, row2('A', 'التعليق رقم اتنين'), row2('B', 'التعليق رقم تلاتة'), row2('C', 'التعليق رقم أربعة')]);
+  const fx2 = mk([], true, '/SomePage', 800);
+  const r = fx2.cComments(post);
+  check('the strategy with the most comments wins', r.list.length === 3, JSON.stringify(r.counts));
+  check('and it is named in the result', r.how === 'text', r.how);
+  check('every strategy ran and the counts are reported', r.counts.split(',').length === 6 && /text=3/.test(r.counts), r.counts);
+}
+// A reply is a row inside a row: counted apart, and never swallowed by its comment.
+{
+  function N3(tag, own, kids) {
+    const n = { tag: tag, tagName: tag.toUpperCase(), own: own || '', kids: kids || [], parentElement: null, attrs: {} };
+    n.kids.forEach((k) => { k.parentElement = n; });
+    Object.defineProperty(n, 'innerText', { get: () => n.own || n.kids.map((k) => k.innerText).join(' ') });
+    Object.defineProperty(n, 'children', { get: () => n.kids });
+    Object.defineProperty(n, 'firstElementChild', { get: () => n.kids[0] || null });
+    n.getAttribute = () => null;
+    n.contains = (o) => { for (let x = o; x; x = x.parentElement) if (x === n) return true; return false; };
+    n.all = () => { const r = []; (function w(e) { e.kids.forEach((k) => { r.push(k); w(k); }); })(n); return r; };
+    n.querySelectorAll = (sel) => {
+      const tags = /^[a-z, ]+$/.test(sel) ? sel.split(',').map((x) => x.trim()) : null;
+      return tags ? n.all().filter((e) => tags.indexOf(e.tag) >= 0) : [];
+    };
+    return n;
+  }
+  const replyRow = N3('div', '', [N3('span', 'Sami'), N3('div', 'الرد بتاع سامي على التعليق'), N3('span', 'Reply')]);
+  const commentRow = N3('div', '', [N3('span', 'Gehan'), N3('div', 'التعليق الأصلي بتاع جيهان'), N3('span', 'Reply'), replyRow]);
+  const post = N3('div', '', [commentRow]);
+  const fx3 = mk([], true, '/SomePage', 800);
+  const L = fx3.cByText(post);
+  check('a reply inside a comment is marked as a reply', L.some((x) => x.r === 1), JSON.stringify(L.map((x) => ({ t: x.t, r: x.r }))));
+  check('the comment itself is not marked', L.some((x) => !x.r), JSON.stringify(L.map((x) => ({ t: x.t, r: x.r }))));
+  const kept = fx3.cDropContained([
+    { a: 'G', w: '1w', t: 'التعليق الأصلي بتاع جيهان', r: 0 },
+    { a: 'S', w: '1w', t: 'الرد بتاع سامي على التعليق', r: 1 }
+  ]);
+  check('a reply is not swallowed by its comment', kept.length === 2, JSON.stringify(kept.map((x) => x.r)));
 }
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');

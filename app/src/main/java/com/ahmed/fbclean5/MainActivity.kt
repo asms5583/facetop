@@ -1150,6 +1150,8 @@ class MainActivity : Activity() {
     private var batchProbe = ""
     /** How many post links the listing produced. */
     private var batchLinks = 0
+    /** How many comments each strategy found on the last post read: the line that explains a low count. */
+    private var batchCounts = ""
     /** How long the run waited for the page to paint, in milliseconds. */
     private var batchWaitMs = 0L
     /** The longest article text seen when the run began: 0 means the document was still empty shells. */
@@ -1666,6 +1668,7 @@ class MainActivity : Activity() {
         batchTimeCapped = false
         batchProbe = ""
         batchLinks = 0
+        batchCounts = ""
         batchWaitMs = 0L
         batchStartLen = -1
         batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
@@ -1974,13 +1977,15 @@ class MainActivity : Activity() {
                     batchKind == "post" -> "صفحة (بوست على الشاشة)"
                     else -> "صفحة"
                 }
-                batchRows.add(RawComment(url, c.optString("a", ""), c.optString("w", ""), text, src))
+                batchRows.add(RawComment(url, c.optString("a", ""), c.optString("w", ""), text, src,
+                    c.optBoolean("r", false)))
                 added++
             }
         }
         if (o == null || o.has("error")) batchStopped = "error"
         // When a post with hundreds of comments reads as zero, the shape of the page travels with it -
         // counts and flags only, never a word a person wrote.
+        batchCounts = o?.optString("counts", "") ?: ""
         val probe = o?.optJSONObject("probe")
         if (probe != null && added == 0) {
             batchProbe = "شكل الصفحة: " + probe.optInt("articles", 0) + " article (" +
@@ -2060,6 +2065,13 @@ class MainActivity : Activity() {
         exportRaw()
     }
 
+    /** Comments and replies counted apart: a reply is a row inside a row, not a comment. */
+    private fun countsLine(): String {
+        val replies = batchRows.count { it.reply }
+        val comments = batchRows.size - replies
+        return "الملف فيه $comments تعليق و $replies رد (الإجمالي " + batchRows.size + ")."
+    }
+
     /** The raw export: every comment as it was read, no filtering of any kind. */
     private fun exportRaw() {
         try {
@@ -2074,6 +2086,8 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this)
                 .setTitle("خلصت")
                 .setMessage(CollectJob.summary(batchPosts, batchRows.size, batchStopped, batchWhere, batchTotal) +
+                    "\n\n" + countsLine() +
+                    (if (batchCounts.isEmpty()) "" else "\nالاستراتيجيات: " + batchCounts) +
                     "\n\nالملف فيه كل تعليق زي ما اتقري: لينك البوست، صاحب التعليق، التاريخ، النص - من غير أي فلترة.")
                 .setPositiveButton("ابعت الملف") { _, _ -> startActivity(Intent.createChooser(i, "ابعت ملف التعليقات")) }
                 .setNegativeButton("إغلاق", null)

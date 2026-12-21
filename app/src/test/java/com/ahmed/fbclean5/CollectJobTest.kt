@@ -86,7 +86,8 @@ class CollectJobTest {
         assertTrue(lines[1].startsWith("\"https://facebook.com/posts/1\""))
         // The last column now says what the link points at; the text is still the row's own.
         assertTrue(lines[1].contains("\"سعر 120\""))
-        assertTrue(lines[1].endsWith("\"بوست\""))
+        assertTrue(lines[1].contains("\"بوست\""))
+        assertTrue(lines[1].endsWith("\"تعليق\""))
         // An author the page did not show stays empty, not invented.
         assertTrue(lines[2].contains("\"\",\"\",\"متاح؟\""))
     }
@@ -187,7 +188,8 @@ class CollectJobTest {
         ))
         val lines = csv.trim().split("\n")
         assertTrue(lines[0].contains("المصدر"))
-        assertTrue(lines[1].endsWith("\"صفحة\""))
+        assertTrue(lines[1].contains("\"صفحة\""))
+        assertTrue(lines[1].endsWith("\"تعليق\""))
     }
 
     @Test fun aPostUrlIsNotAPageUrl() {
@@ -197,5 +199,16 @@ class CollectJobTest {
         assertTrue(CollectJob.isPostUrl("https://www.facebook.com/watch/?v=42"))
         assertFalse(CollectJob.isPostUrl("https://www.facebook.com/albansaqr"))
         assertFalse(CollectJob.isPostUrl(""))
+    }
+
+    @Test fun aReplyIsNotACommentInTheCsv() {
+        val csv = CollectJob.csv(listOf(
+            RawComment("https://facebook.com/p/1", "أحمد", "2 س", "سعر 120", "بوست", false),
+            RawComment("https://facebook.com/p/1", "سامي", "1 س", "متاح", "بوست", true)
+        ))
+        val lines = csv.trim().split("\n")
+        assertTrue(lines[0].contains("النوع"))
+        assertTrue(lines[1].endsWith("\"تعليق\""))
+        assertTrue(lines[2].endsWith("\"رد\""))
     }
 }

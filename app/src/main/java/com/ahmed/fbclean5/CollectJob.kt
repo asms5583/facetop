@@ -10,7 +10,9 @@ data class RawComment(
     val time: String,
     val text: String,
     /** What the link column actually points at: a post, or the page the post was read on. */
-    val src: String = "بوست"
+    val src: String = "بوست",
+    /** A row that sits inside another row: a reply, not a comment. */
+    val reply: Boolean = false
 )
 
 /**
@@ -140,13 +142,14 @@ object CollectJob {
     fun csv(rows: List<RawComment>): String {
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.append("لينك البوست,صاحب التعليق,التاريخ,التعليق,المصدر\n")
+        sb.append("لينك البوست,صاحب التعليق,التاريخ,التعليق,المصدر,النوع\n")
         for (r in rows) {
             sb.append(csvCell(r.postUrl)).append(',')
                 .append(csvCell(r.author)).append(',')
                 .append(csvCell(r.time)).append(',')
                 .append(csvCell(r.text)).append(',')
-                .append(csvCell(r.src)).append('\n')
+                .append(csvCell(r.src)).append(',')
+                .append(csvCell(if (r.reply) "رد" else "تعليق")).append('\n')
         }
         return sb.toString()
     }
