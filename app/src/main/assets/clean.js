@@ -1303,8 +1303,36 @@
     }
     return false;
   }
+  // A comment's text arrives with the post's own furniture glued to its front: the absolute date
+  // ("Monday, December 14, 2026 at 4:25 PM"), the relative time ("6d", "15h"), a badge ("· by author").
+  // The date already has its own column, and the badge is not something a person wrote.
+  var C_LEAD = [
+    /^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}(?:\s+at\s+\d{1,2}:\d{2}\s*(?:am|pm)?)?/i,
+    /^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+\d{4}(?:\s+at\s+\d{1,2}:\d{2}\s*(?:am|pm)?)?/i,
+    /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}(?:\s+at\s+\d{1,2}:\d{2}\s*(?:am|pm)?)?/i,
+    /^\d{1,2}:\d{2}\s*(?:am|pm)?/i,
+    /^(?:الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة|السبت|الأحد)?\s*\d{1,2}\s+(?:يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر)\s+\d{4}/,
+    /^(?:منذ\s*)?[\d٠-٩]+\s*(?:s|m|h|d|w|y|min|mins|hr|hrs|ث|ثانية|دقيقة|دقائق|ساعة|ساعات|يوم|أيام|أسبوع|أسابيع|شهر|أشهر|سنة|سنوات)(?![\u0600-\u06FFa-zA-Z])/i,
+    /^(?:·|•|-)\s*/,
+    /^by\s+author\b/i,
+    /^author\b/i
+  ];
+  function cStripLead(t) {
+    var v = (t || '').replace(/\s+/g, ' ').trim(), n = 0;
+    for (; n < 6; n++) {
+      var before = v;
+      for (var i = 0; i < C_LEAD.length; i++) {
+        v = v.replace(C_LEAD[i], '').replace(/^[\s·•-]+/, '').trim();
+      }
+      if (v === before) break;
+    }
+    return v;
+  }
+  window.__fbcStripLead = cStripLead;
+
   function cPush(list, seen, it) {
     if (!it.t || it.t.length < 2) return;
+    it.t = cStripLead(it.t);
     var key = it.a + '|' + it.t.slice(0, 60);
     if (seen[key]) return;
     seen[key] = 1;

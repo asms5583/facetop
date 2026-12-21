@@ -351,6 +351,19 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
   check('the probe sorts the time links by their address', o.timeA === 2 && o.timeHash === 1 && o.timeCft === 1 && o.link === 1, JSON.stringify(o));
   check('and carries no word or address', !/pfbid|اسم|__cft__\[/.test(JSON.stringify(o)));
 }
+// The post's own furniture glued to the front of a comment (3:33 PM, from the real CSV): the absolute
+// date, the relative time, and a "· by author" badge.
+{
+  const src2 = src.slice(src.indexOf('  var C_LEAD = '), src.indexOf('  function cPush('));
+  const f = new Function('window', src2 + '\nreturn cStripLead;')({});
+  check('an absolute date is stripped from the front', f('Monday, December 14, 2026 at 4:25 PM 6d كام السعر الكيلو') === 'كام السعر الكيلو',
+    f('Monday, December 14, 2026 at 4:25 PM 6d كام السعر الكيلو'));
+  check('the date without a weekday goes too', f('December 14, 2026 at 4:25 PM كام') === 'كام');
+  check('a relative time and a badge go', f('15h · by author اللي جاي نار') === 'اللي جاي نار');
+  check('a bare relative time goes', f('6d متاح') === 'متاح');
+  check('an ordinary comment is untouched', f('سعر 40 جنيه للكيلو') === 'سعر 40 جنيه للكيلو');
+  check('a comment that starts with a number is kept', f('40 جنيه الكيلو') === '40 جنيه الكيلو');
+}
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');
 process.exit(passed === results.length ? 0 : 1);
