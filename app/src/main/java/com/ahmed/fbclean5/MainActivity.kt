@@ -1191,6 +1191,7 @@ class MainActivity : Activity() {
                     MenuAction.SHARE_LOG -> shareLog()
                     MenuAction.COLLECT -> collectComments()
                     MenuAction.COLLECT_AUTO -> startBatchCollect()
+                    MenuAction.LINK_PROBE -> runLinkProbe()
                 }
             }
         if (withExit) b.setNegativeButton("خروج من التطبيق") { _, _ -> finish() }
@@ -1966,18 +1967,16 @@ class MainActivity : Activity() {
                         batchLinks = batchQueue.size
                         Log.event(this, "batch-links id=" + launchId + " n=" + batchLinks +
                             " kind=" + batchKind + " why=" + batchWhy)
-                        // No permalink found, but the page may still have a post on screen with its
-                        // comments: read it where it stands instead of answering "no posts".
+                        // No permalink: do not guess which block on screen is a post. Say so, with
+                        // the page's shape in numbers, and let him open the post himself.
                         if (batchQueue.isEmpty() && batchPosts == 0) {
-                            // No permalink anywhere on the page, but a post with its comments is on the
-                            // screen. It gets the same treatment as an opened post - time, scroll and
-                            // "view more comments" - and the path line says it was a fallback.
-                            batchState = "post"
-                            batchKind = "post"
-                            batchFallback = true
-                            batchPostUrl = ""
-                            batchSay("مالقيتش لينكات بوستات - بقرا البوست اللي على الشاشة…")
-                            startPostScroll()
+                            web.evaluateJavascript("(window.__fbcLinkProbe ? JSON.stringify(window.__fbcLinkProbe()) : '')") { p ->
+                                runOnUiThread {
+                                    if (batchState.isEmpty()) return@runOnUiThread
+                                    batchProbe = "فحص اللينكات: " + (p ?: "").trim('"').replace("\\\"", "")
+                                    batchStop("openpost")
+                                }
+                            }
                             return@runOnUiThread
                         }
                         batchOpenNext()
@@ -2121,6 +2120,14 @@ class MainActivity : Activity() {
                 .show()
             return
         }
+        if (why == "openpost") {
+            AlertDialog.Builder(this)
+                .setTitle("افتح البوست نفسه")
+                .setMessage(CollectJob.summary(0, 0, why) + "\n\n" + batchProbe)
+                .setPositiveButton("تمام", null)
+                .show()
+            return
+        }
         if (batchRows.isNotEmpty()) exportRaw()
         else Toast.makeText(this, CollectJob.summary(batchPosts, 0, why, batchWhere, batchTotal),
             Toast.LENGTH_LONG).show()
@@ -2213,6 +2220,63 @@ class MainActivity : Activity() {
     private fun csv(s: String?): String {
         val v = (s ?: "").replace("\"", "\"\"").replace("\n", " ")
         return "\"" + v + "\""
+    }
+
+    /**
+     * «تشخيص الجمع»: the numbers the collector's page can report about itself, as plain text he can
+     * copy. Counts and flags only - never a word a person wrote.
+     */
+    private fun runLinkProbe() {
+        val js = "(function(){try{" +
+            "if(!window.__fbcLinkProbe)return JSON.stringify({error:'no-probe'});" +
+            "return JSON.stringify(window.__fbcLinkProbe());" +
+            "}catch(e){return JSON.stringify({error:String(e).slice(0,120)});}})()"
+        try {
+            web.evaluateJavascript(js) { r ->
+                val text = try {
+                    org.json.JSONTokener(r ?: "\"\"").nextValue().toString()
+                } catch (e: Exception) { r ?: "" }
+                runOnUiThread { showProbe(text) }
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "مش هينفع أشغّل التشخيص دلوقتي", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showProbe(json: String) {
+        val pretty = if (json == "{\"error\":\"no-probe\"}") {
+            "الدالة __fbcLinkProbe مش موجودة في النسخة دي."
+        } else {
+            json.replace(",\"", ",\n\"").replace("{\"", "{\n\"")
+        }
+        val tv = TextView(this).apply {
+            text = pretty
+            textSize = 13f
+            setTextColor(0xFF000000.toInt())
+            setPadding(36, 28, 36, 28)
+            setTextIsSelectable(true)
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        val sv = ScrollView(this).apply { addView(tv) }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("تشخيص الجمع")
+            .setView(sv)
+            .setPositiveButton("نسخ") { _, _ ->
+                try {
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("facetop", pretty))
+                    Toast.makeText(this, "اتنسخ", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "مش هينفع أنسخ", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("إغلاق", null)
+            .create()
+        dlg.show()
+        try {
+            val h = (resources.displayMetrics.heightPixels * 0.5).toInt()
+            sv.layoutParams = sv.layoutParams.apply { height = h }
+        } catch (_: Exception) {}
     }
 
     /** Hand him the app's own log file, so a kill that left nothing in the report can still be read. */

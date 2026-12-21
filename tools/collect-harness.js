@@ -292,6 +292,65 @@ const prices = (t) => f.cPrices([{ a: 'tester', t: t }]);
   check('and the comment text is the comment alone', L.length === 1 &&
     L[0].t === 'تقدرى تشرفينا حضرتك وتتاكدى بنفسك', L[0] && L[0].t);
 }
+// 1.13.16: desktop-shaped rows, with real text nodes, links, a dialog and an indented reply.
+{
+  function T(v) { return { nodeType: 3, nodeValue: v }; }
+  function E(tag, kids, attrs, left) {
+    const n = { nodeType: 1, tag: tag, tagName: tag.toUpperCase(), attrs: attrs || {}, parentElement: null };
+    n.childNodes = (kids || []).map((k) => (typeof k === 'string' ? T(k) : k));
+    n.children = n.childNodes.filter((k) => k.nodeType === 1);
+    n.children.forEach((k) => { k.parentElement = n; });
+    n.firstElementChild = n.children[0] || null;
+    Object.defineProperty(n, 'textContent', { get: () => n.childNodes.map((k) => (k.nodeType === 3 ? k.nodeValue : k.textContent)).join('') });
+    Object.defineProperty(n, 'innerText', { get: () => n.childNodes.map((k) => (k.nodeType === 3 ? k.nodeValue : k.innerText)).join(' ') });
+    n.getAttribute = (a) => (a in n.attrs ? n.attrs[a] : null);
+    n.contains = (o) => { for (let x = o; x; x = x.parentElement) if (x === n) return true; return false; };
+    n.getBoundingClientRect = () => ({ left: left || 0, right: (left || 0) + 100, width: 100 });
+    n.querySelectorAll = (sel) => {
+      const all = []; (function w(e) { e.children.forEach((k) => { all.push(k); w(k); }); })(n);
+      const tags = sel.split(',').map((x) => x.trim());
+      return all.filter((e) => tags.indexOf(e.tag) >= 0);
+    };
+    return n;
+  }
+  const actions = () => E('div', [E('span', ['6 أ']), E('div', ['أعجبني']), E('div', [E('span', ['رد'])])]);
+  const row = (name, words, x) => E('div', [E('a', []), E('div', [E('div', [E('a', [E('span', [name])], {}, x), E('div', words)]), actions()])]);
+  const thread = (list) => E('div', [E('h2', [E('a', ['اسم الصفحة'])]), E('div', ['كلام البوست نفسه']), E('div', list)]);
+  const fx = mk([], true, '/x/posts/1', 800);
+
+  const two = fx.cByText(thread([row('جيهان سويلم', ['تقدرى تشرفينا'], 0), row('عمر', ['متابعة'], 0)]));
+  check('author and words come apart', two.length === 2 && two[0].a === 'جيهان سويلم' && two[0].t === 'تقدرى تشرفينا', JSON.stringify(two));
+  check('a comment that is only "متابعة" is kept', two.length === 2 && two[1].t === 'متابعة', JSON.stringify(two));
+  check('sibling comments are not replies', two.every((r) => r.r === 0), JSON.stringify(two));
+  check('the time is read', two[0] && two[0].w === '6 أ', two[0] && two[0].w);
+  const one = fx.cByText(thread([row('Sam', ['سعر 41'], 0)]));
+  check('a lone comment does not borrow the post header', one.length === 1 && one[0].a === 'Sam' && one[0].t === 'سعر 41', JSON.stringify(one));
+  const re = fx.cByText(thread([row('Sam', ['كام'], 0), E('div', [row('Ali', [E('a', ['Sam']), ' 40 جنيه'], 48)])]));
+  check('an indented sibling is a reply', re.length === 2 && re[0].r === 0 && re[1].r === 1, JSON.stringify(re));
+  check('a mention stays in the words, not the author', re[1] && re[1].a === 'Ali' && re[1].t === 'Sam 40 جنيه', JSON.stringify(re));
+  const same = fx.cByText(thread([row('Sam', ['كام'], 0), row('Sam', ['كام'], 0)]));
+  check('the same words twice are two comments', same.length === 2, String(same.length));
+  const many = [];
+  for (let i = 0; i < 540; i++) many.push(row('Name ' + i, ['text ' + i], 0));
+  check('a 540-comment thread is read whole', fx.cByText(thread(many)).length === 540);
+
+  const dlg = thread([row('Sam', ['اول'], 0), row('Ali', ['تاني'], 0)]);
+  const art = E('div', [row('Sam', ['اول'], 0)]);
+  const doc = { querySelectorAll: (s) => (s === '[role="dialog"]' ? [dlg] : s === '[role="article"]' ? [art] : []), querySelector: () => null };
+  const sb = new Function('document', 'location', 'window', block + '\nreturn cScopeBest;')(doc, { pathname: '/x/posts/1', search: '' }, {})();
+  check('on a post URL the dialog is read, not one comment', sb.how === 'dialog' && sb.n === 2, sb.how + ' ' + sb.n);
+}
+// The link probe answers in numbers only.
+{
+  const src2 = src.slice(src.indexOf('  window.__fbcLinkProbe'), src.indexOf('  window.__fbcChallenge'));
+  const el = (href, text) => ({ textContent: text, getAttribute: (n) => (n === 'href' ? href : null) });
+  const links = [el('#', '3w'), el('/u?__cft__[0]=x', '2 د'), el('/a/posts/pfbid1', 'اسم شخص')];
+  const win = {};
+  new Function('document', 'window', 'CLINK', src2)({ querySelectorAll: (s) => (s === 'a' ? links : []) }, win, /\/posts\//);
+  const o = win.__fbcLinkProbe();
+  check('the probe sorts the time links by their address', o.timeA === 2 && o.timeHash === 1 && o.timeCft === 1 && o.link === 1, JSON.stringify(o));
+  check('and carries no word or address', !/pfbid|اسم|__cft__\[/.test(JSON.stringify(o)));
+}
 const passed = results.filter(Boolean).length;
 console.log('\n' + passed + '/' + results.length + ' passed');
 process.exit(passed === results.length ? 0 : 1);

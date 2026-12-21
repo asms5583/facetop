@@ -1422,9 +1422,10 @@
   function cReplyNodes(scope) {
     var out = [], els = [];
     try { els = scope.querySelectorAll('span, div, a, button, li'); } catch (x) {}
-    for (var i = 0; i < els.length && i < 6000; i++) {
+    for (var i = 0; i < els.length && i < 200000; i++) {
       var e = els[i], t = '';
-      try { t = cText(e); } catch (x) {}
+      // textContent needs no layout: long elements are dropped before innerText is ever asked for.
+      try { var raw = e.textContent; if (raw && raw.length > 40) continue; t = cText(e); } catch (x) {}
       if (!t || t.length > 6 || !cIsReplyText(t)) continue;
       var k = null;
       try { k = e.firstElementChild; } catch (x) {}
@@ -1469,58 +1470,117 @@
     return it;
   }
 
+  var C_ACT = /^(like|reply|share|see translation|edited|see more|أعجبني|إعجاب|رد|ردّ|مشاركة|عرض الترجمة|تم التعديل|عرض المزيد|·)$/i;
+  var C_BADGE = /^(author|top fan|top contributor|follow|مؤلف|المؤلف|معجب أساسي|من أبرز المعجبين|متابعة|·)$/i;
+  var C_AGO = /^(منذ\s+)?[\d٠-٩]*\s*(ث|ثانية|د|دقيقة|دقائق|دقيقتين|س|ساعة|ساعات|ساعتين|ي|يوم|أيام|يومين|أ|أسبوع|أسابيع|أسبوعين|ش|شهر|أشهر|شهرين|سنة|سنين|سنوات|سنتين|عام|أعوام|عامين|w|m|h|d|y|min|mins|hr|hrs|s)$|^(just now|الآن|أمس)$/i;
+  function cIsAgo(t) { return cLooksTime(t) || C_AGO.test(t); }
+  // The text pieces under an element, in document order. [skip] leaves whole subtrees out.
+  function cPieces(el, skip, out) {
+    if (skip && skip(el)) return out;
+    var kids = el.childNodes || el.children || [];
+    if (!kids.length) { var t = cText(el); if (t) out.push(t); return out; }
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i];
+      if (k.nodeType === 3) { var v = String(k.nodeValue || '').replace(/\s+/g, ' ').trim(); if (v) out.push(v); }
+      else if (k.nodeType === undefined || k.nodeType === 1) cPieces(k, skip, out);
+    }
+    return out;
+  }
+  // The smallest block around one "Reply" that holds a name and some words. A subtree that carries
+  // another "Reply" is another row and is never read as part of this one.
+  function cRow(node, nodes, scope) {
+    function others(el) {
+      for (var j = 0; j < nodes.length; j++) if (nodes[j] !== node && el.contains(nodes[j])) return true;
+      return false;
+    }
+    function onlyControls(el) {
+      var ps = cPieces(el, null, []);
+      for (var j = 0; j < ps.length; j++) if (!C_ACT.test(ps[j]) && !cIsAgo(ps[j]) && !/^[\d٠-٩.,KkMm]+$/.test(ps[j])) return false;
+      return true;
+    }
+    var row = node;
+    while (row.parentElement && row.parentElement !== scope && !others(row.parentElement) && onlyControls(row.parentElement)) row = row.parentElement;
+    var p = row.parentElement, guard = 0, named = false, spare = null;
+    while (p && p !== scope && guard++ < 8) {
+      var multi = others(p);
+      // A row already named and still wordless (a sticker) must not borrow its neighbours' words.
+      if (named && (multi || p.querySelectorAll('h2, h3, h4').length)) break;
+      var cands = p.querySelectorAll('a, strong'), who = null, name = '';
+      if (!cands.length) cands = p.querySelectorAll('h3, h4');
+      for (var i = 0; i < cands.length; i++) {
+        var c = cands[i], t = cText(c);
+        if (row.contains(c) || !cNameOk(t) || cIsAgo(t) || C_BADGE.test(t)) continue;
+        if (multi && others(c)) continue;
+        who = c; name = t; break;
+      }
+      var body = cPieces(p, function (el) {
+        if (el === row || el === who || (el !== p && others(el))) return true;
+        var l = el.getAttribute ? (el.getAttribute('aria-label') || '') : '';
+        return /reaction|تفاعل/i.test(l);
+      }, []);
+      while (body.length > 1 && (C_BADGE.test(body[0]) || cIsAgo(body[0]))) body.shift();
+      while (body.length && (C_ACT.test(body[body.length - 1]) || cIsAgo(body[body.length - 1]))) body.pop();
+      var text = body.join(' ').replace(/\s+/g, ' ').trim();
+      if (who && text.length >= 1) return { el: p, who: who, a: name.slice(0, 60), t: text.slice(0, 600), w: cTimeOf(p, others) };
+      if (who) named = true;
+      // No name element at all: the first piece is the name only if words follow it.
+      else if (!named && body.length >= 2 && cNameOk(body[0]) && !cands.length) {
+        return { el: p, who: p, a: body[0].slice(0, 60), t: body.slice(1).join(' ').slice(0, 600), w: cTimeOf(p, others) };
+      }
+      // Words with no usable name are kept with the author left empty, never guessed.
+      else if (!named && !spare && !multi && text) spare = { el: p, who: p, a: '', t: text.slice(0, 600), w: cTimeOf(p, others) };
+      p = p.parentElement;
+    }
+    return named ? null : spare;
+  }
+  function cTimeOf(el, others) {
+    var ps = cPieces(el, function (e) { return e !== el && others(e); }, []);
+    for (var i = ps.length - 1; i >= 0; i--) if (cIsAgo(ps[i])) return ps[i];
+    return '';
+  }
+  // Facebook draws a reply indented, not necessarily inside its comment in the DOM. So the start edge
+  // of each name is measured; where there is no layout, DOM containment is all there is.
+  function cMarkReplies(rows) {
+    var rtl = false, i, j, edges = [], min = Infinity;
+    try { rtl = (document.documentElement.getAttribute('dir') || '') === 'rtl'; } catch (x) {}
+    for (i = 0; i < rows.length; i++) {
+      var e = null;
+      try { var r = rows[i].who.getBoundingClientRect(); if (r.width > 0) e = rtl ? -r.right : r.left; } catch (x) {}
+      edges.push(e);
+      if (e !== null && e < min) min = e;
+    }
+    for (i = 0; i < rows.length; i++) {
+      var rep = edges[i] !== null && edges[i] - min >= 20 ? 1 : 0;
+      for (j = 0; !rep && j < rows.length; j++) if (j !== i && rows[j].el !== rows[i].el && rows[j].el.contains(rows[i].el)) rep = 1;
+      rows[i].r = rep;
+    }
+  }
   function cByText(scope) {
-    var out = [], seen = {}, nodes = cReplyNodes(scope), i, j, blocks = [];
+    var all = cReplyNodes(scope), nodes = [], rows = [], i, j;
+    // A wrapper and its child can both read "Reply": only the deepest one is the anchor.
+    for (i = 0; i < all.length; i++) {
+      var wraps = false;
+      for (j = i + 1; j < all.length && j < i + 6; j++) if (all[i].contains(all[j])) { wraps = true; break; }
+      if (!wraps) nodes.push(all[i]);
+    }
     var pageName = cPageAuthor();
-    function climb(node) {
-      var blk = node, p = node.parentElement, guard = 0;
-      while (p && p !== scope && guard < 14) {
-        var cnt = 0;
-        for (j = 0; j < nodes.length; j++) { try { if (p.contains(nodes[j])) cnt++; } catch (x) {} }
-        if (cnt !== 1 || cText(p).length > 1500) break;
-        blk = p; p = p.parentElement; guard++;
-      }
-      return blk;
+    for (i = 0; i < nodes.length && rows.length < 3000; i++) {
+      var row = null;
+      try { row = cRow(nodes[i], nodes, scope); } catch (x) {}
+      if (row) rows.push(row);
     }
-    function take(blk) {
-      var it = cExtract(blk);
-      it.r = cIsNestedRow(blk, scope);
-      if (!it.t) {
-        var raw = cText(blk);
-        if (it.a) raw = raw.split(it.a).join(' ');
-        if (it.w) raw = raw.split(it.w).join(' ');
-        raw = raw.replace(/(^|\s)(like|reply|share|author|top fan|أعجبني|رد|ردّ|مشاركة|مؤلف)(?=\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
-        it.t = raw.slice(0, 600);
+    cMarkReplies(rows);
+    var out = [];
+    for (i = 0; i < rows.length; i++) {
+      var it = { a: rows[i].a, t: rows[i].t, w: rows[i].w, r: rows[i].r };
+      // Unstick a glued name only when the author taken is the post's own: it also stands outside the row.
+      var header = !!pageName && it.a === pageName;
+      if (!pageName && it.a) {
+        var links = scope.querySelectorAll('a');
+        for (j = 0; j < links.length && j < 12 && !header; j++) header = !rows[i].el.contains(links[j]) && cText(links[j]) === it.a;
       }
-      return cUnstickName(it, pageName);
-    }
-    // A block that holds exactly one reply control is one row. The climb stops there.
-    for (i = 0; i < nodes.length && out.length < 3000; i++) {
-      var blk = climb(nodes[i]);
-      if (blk === nodes[i]) continue;              // nothing above it yet: pass two
-      var it = take(blk);
-      var before = out.length;
-      cPush(out, seen, it);
-      if (out.length > before) blocks.push(blk);
-    }
-    // A comment that holds its own replies has more than one reply control above it, so pass one stops
-    // at the control itself. Take the largest ancestor under 1500 characters instead, and strip from it
-    // the text of every row already kept inside it - those are its replies, not its words.
-    for (i = 0; i < nodes.length && out.length < 3000; i++) {
-      if (climb(nodes[i]) !== nodes[i]) continue;
-      var b2 = nodes[i], p2 = nodes[i].parentElement, g2 = 0;
-      while (p2 && p2 !== scope && g2 < 14 && cText(p2).length <= 1500) { b2 = p2; p2 = p2.parentElement; g2++; }
-      var it2 = take(b2);
-      for (j = 0; j < out.length; j++) {
-        if (!blocks[j] || !out[j].t) continue;
-        var inside = false;
-        try { inside = b2.contains(blocks[j]); } catch (x) {}
-        if (inside) it2.t = it2.t.split(out[j].t).join(' ').replace(/\s+/g, ' ').trim();
-      }
-      if (!it2.t) continue;
-      var was = out.length;
-      cPush(out, seen, it2);
-      if (out.length > was) blocks.push(b2);
+      if (header) cUnstickName(it, pageName);
+      out.push(it);
     }
     return out;
   }
@@ -1559,6 +1619,18 @@
   // asked for, and the one that won is named in the result.
   function cScopeBest() {
     var cands = [], i;
+    var single = false;
+    try { single = C_POSTPATH.test(location.pathname) || /[?&]story_fbid=/.test(location.search); } catch (x) {}
+    if (single) {
+      var box = null, most = 0;
+      try {
+        var ds = document.querySelectorAll('[role="dialog"]');
+        for (i = 0; i < ds.length; i++) { var k = cReplyNodes(ds[i]).length; if (k > most) { most = k; box = ds[i]; } }
+        var how = box ? 'dialog' : 'main';
+        if (!box) box = document.querySelector('[role="main"]');
+        if (box) { var rb = cComments(box); if (rb.list.length) return { el: box, how: how, n: rb.list.length, counts: rb.counts }; }
+      } catch (x) {}
+    }
     var sc = cScope();
     if (sc.el) cands.push([sc.el, sc.how]);
     else {
@@ -1641,6 +1713,13 @@
       if (list.length > bestN) { bestN = list.length; best = list; bestHow = tries[i][0]; }
     }
     if (!best || !best.length) return { list: [], how: 'none', counts: counts.join(',') };
+    // "Most rows" rewards a strategy that counts wrappers. A row anchored on a label or on its own
+    // Reply is trusted first; the guessing strategies are used only when both of those found nothing.
+    var aria = [], text = [];
+    try { aria = cByAria(scope); } catch (x) {}
+    try { text = cByText(scope); } catch (x) {}
+    if (text.length && text.length >= aria.length) return { list: text, how: 'text', counts: counts.join(',') };
+    if (aria.length) return { list: aria, how: 'aria', counts: counts.join(',') };
     return { list: cDropContained(best), how: bestHow, counts: counts.join(',') };
   }
   var GOV = ['القاهرة','الجيزة','القليوبية','الشرقية','المنوفية','الدقهلية','الغربية','البحيرة','الإسكندرية','اسكندرية','كفر الشيخ','دمياط','بورسعيد','الإسماعيلية','السويس','شمال سيناء','جنوب سيناء','الفيوم','بني سويف','المنيا','أسيوط','سوهاج','قنا','الأقصر','أسوان','البحر الأحمر','الوادي الجديد','مطروح','بنها','شبرا','طنطا','الزقازيق','المنصورة','دمنهور','شبين','قويسنا','أشمون','الباجور','منوف','السادات','الخانكة','قليوب','طوخ','كفر شكر','بلبيس','أبو حماد','ميت غمر','دكرنس','طلخا','المحلة','كفر الزيات','بسيون','سمنود','إيتاي البارود','كفر الدوار','أبو المطامير','الرحمانية','المراغة','طهطا','جرجا','البلينا','أخميم','دشنا','فرشوط','أبنود','قفط','إسنا','أرمنت','إدفو','كوم أمبو','نصر النوبة','دراو','الشيخ زايد','6 أكتوبر','مدينة نصر','المعادي','حلوان','شبرا الخيمة','عين شمس','المرج','الزمالك','المهندسين','الدقي','الهرم','فيصل','إمبابة','بولاق','السيدة زينب','مصر القديمة','حدائق القبة','العباسية','التحرير','وسط البلد'];
@@ -1774,7 +1853,7 @@
 
   function cMore() {
     var bs = document.querySelectorAll('[role="button"], div[role="button"], span[role="button"]');
-    for (var i = 0; i < bs.length && i < 400; i++) {
+    for (var i = 0; i < bs.length; i++) {
       var t = cText(bs[i]);
       if (t.length > 40) continue;
       if (/عرض المزيد من التعليقات|المزيد من التعليقات|view more comments|see more comments|عرض التعليقات السابقة|view previous comments|عرض المزيد من الردود|view more replies/i.test(t)) {
@@ -2018,8 +2097,8 @@
   function asMore() {
     try {
       var els = document.querySelectorAll('[role="button"], span[role="button"], a[role="link"]');
-      for (var i = 0; i < els.length && i < 200; i++) {
-        var t = (els[i].innerText || els[i].textContent || '').replace(/\s+/g, ' ').trim();
+      for (var i = 0; i < els.length; i++) {
+        var t = (els[i].textContent || els[i].innerText || '').replace(/\s+/g, ' ').trim();
         if (!CMORE.test(t)) continue;
         els[i].click();
         return true;
@@ -2280,6 +2359,35 @@
     return out;
   }
   window.__fbcPostLinks = fbcPostLinks;
+  // Why a page gave no permalinks. Numbers only: no address, no name, no word anyone wrote.
+  window.__fbcLinkProbe = function () {
+    var o = { feedArts: 0, arts: 0, cmtArts: 0, artLens: [], posinset: 0, a: 0, noHref: 0, hash: 0, cftOnly: 0,
+              link: 0, timeA: 0, timeHash: 0, timeCft: 0, timeLink: 0, dataFt: 0 };
+    try {
+      var q = function (s) { return document.querySelectorAll(s); };
+      o.feedArts = q('[role="feed"] [role="article"]').length;
+      var arts = q('[role="article"]');
+      o.arts = arts.length;
+      for (var i = 0; i < arts.length; i++) {
+        if (/^(comment by|reply by|تعليق|رد من)/i.test(arts[i].getAttribute('aria-label') || '')) o.cmtArts++;
+        if (o.artLens.length < 8) o.artLens.push((arts[i].textContent || '').length);
+      }
+      o.posinset = q('[aria-posinset]').length;
+      o.dataFt = q('[data-ft]').length;
+      var as = q('a');
+      for (var j = 0; j < as.length; j++) {
+        var h = as[j].getAttribute('href'), t = (as[j].textContent || '').trim();
+        var kind = h === null ? 'noHref' : (h === '#' || h === '') ? 'hash' : CLINK.test(h) ? 'link' : /__cft__/.test(h) ? 'cftOnly' : '';
+        o.a++;
+        if (kind) o[kind]++;
+        if (t.length <= 20 && /\d/.test(t) && !/^[\d.,\sKkMm]+$/.test(t)) {
+          o.timeA++;
+          if (kind === 'hash') o.timeHash++; else if (kind === 'cftOnly') o.timeCft++; else if (kind === 'link') o.timeLink++;
+        }
+      }
+    } catch (x) {}
+    return o;
+  };
   window.__fbcChallenge = function () { return asChallenge(); };
 
   // ---------- what the page itself does, counted for the report ----------

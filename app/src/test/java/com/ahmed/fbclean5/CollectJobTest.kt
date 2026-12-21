@@ -220,4 +220,9 @@ class CollectJobTest {
         assertTrue(lines[1].endsWith("\"تعليق\""))
         assertTrue(lines[2].endsWith("\"رد\""))
     }
+
+    @Test
+    fun `no permalinks tells him to open the post`() {
+        assertTrue(CollectJob.summary(0, 0, "openpost").contains("افتح البوست"))
+    }
 }
