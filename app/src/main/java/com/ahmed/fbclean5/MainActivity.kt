@@ -1154,6 +1154,8 @@ class MainActivity : Activity() {
     private var batchCounts = ""
     /** The post being read, so the closing dialog can say which one it was. */
     private var batchPostUrl = ""
+    /** True when no post link was found and the post on screen was read instead. */
+    private var batchFallback = false
     /** How long the run waited for the page to paint, in milliseconds. */
     private var batchWaitMs = 0L
     /** The longest article text seen when the run began: 0 means the document was still empty shells. */
@@ -1672,6 +1674,7 @@ class MainActivity : Activity() {
         batchLinks = 0
         batchCounts = ""
         batchPostUrl = ""
+        batchFallback = false
         batchWaitMs = 0L
         batchStartLen = -1
         batchMax = CollectJob.clampPosts(CollectJob.DEFAULT_POSTS)
@@ -1827,7 +1830,8 @@ class MainActivity : Activity() {
      */
     private fun reportLines(): String {
         val sb = StringBuilder()
-        if (batchPostUrl.isNotEmpty()) sb.append("\n\nالبوست اللي اتقري: ").append(batchPostUrl)
+        sb.append("\n\nالبوست اللي اتقري: ")
+        sb.append(if (batchPostUrl.isEmpty() || !CollectJob.isPostUrl(batchPostUrl)) "بوست على الشاشة (بدون لينك)" else batchPostUrl)
         if (batchTotal > 0) sb.append("\nقرأت ").append(batchRows.size).append(" من ").append(batchTotal)
         else if (batchRows.isNotEmpty()) sb.append("\nقرأت ").append(batchRows.size)
         sb.append("\nالاستراتيجيات: ").append(if (batchCounts.isEmpty()) "-" else batchCounts)
@@ -1840,6 +1844,7 @@ class MainActivity : Activity() {
         "المسار: " + (if (batchKind.isEmpty()) "?" else batchKind) +
             " (" + (if (batchWhy.isEmpty()) "-" else batchWhy) + ")" +
             " · لينكات بوستات: " + batchLinks +
+            (if (batchFallback) " · fallback:on-screen" else "") +
             " · استنيت " + (batchWaitMs / 1000) + " ث" +
             " · نص وقت البدء: " + (if (batchStartLen < 0) "?" else batchStartLen.toString()) + " حرف"
 
@@ -1933,11 +1938,15 @@ class MainActivity : Activity() {
                         // No permalink found, but the page may still have a post on screen with its
                         // comments: read it where it stands instead of answering "no posts".
                         if (batchQueue.isEmpty() && batchPosts == 0) {
+                            // No permalink anywhere on the page, but a post with its comments is on the
+                            // screen. It gets the same treatment as an opened post - time, scroll and
+                            // "view more comments" - and the path line says it was a fallback.
                             batchState = "post"
-                            batchPostUrl = web.url ?: ""
+                            batchKind = "post"
+                            batchFallback = true
+                            batchPostUrl = ""
                             batchSay("مالقيتش لينكات بوستات - بقرا البوست اللي على الشاشة…")
-                            armBatchWatch()
-                            web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(0) : 'nojs')", null)
+                            startPostScroll()
                             return@runOnUiThread
                         }
                         batchOpenNext()

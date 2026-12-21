@@ -2205,7 +2205,9 @@
       // page's main column. The Featured block above them is not the discussion and is skipped by
       // its own heading, so a "Featured" post never becomes one of the posts the run opens.
       if (!arts.length) {
-        var all = document.querySelectorAll('[role="main"] [role="article"]'), keep = [];
+        // Every top-level article on the page, not only those under [role="feed"] or [role="main"]: a
+        // profile keeps its posts in a container of its own, and looking in two places only found none.
+        var all = document.querySelectorAll('[role="article"]'), keep = [];
         for (var q = 0; q < all.length; q++) {
           var near = '';
           try {
@@ -2219,6 +2221,7 @@
           // Featured and the admin's Pending queue are not the group's discussion: they sit above it
           // and would otherwise be opened as if they were posts.
           if (/^(featured|مميز|مميّز|pending|pending posts|منشورات قيد الانتظار|قيد الانتظار|في انتظار الموافقة)$/i.test(near)) continue;
+          try { if (all[q].parentElement && all[q].parentElement.closest('[role="article"]')) continue; } catch (x) {}
           keep.push(all[q]);
         }
         arts = keep;

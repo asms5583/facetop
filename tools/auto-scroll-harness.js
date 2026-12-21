@@ -283,6 +283,7 @@ function make(opts) {
     querySelectorAll: (sel) => {
       if (/\[role="feed"\] \[role="article"\]/.test(sel)) return [];
       if (/\[role="main"\] \[role="article"\]/.test(sel)) return groupArts;
+      if (/^\[role="article"\]$/.test(sel)) return groupArts;
       return [];
     },
     querySelector: () => null,
@@ -424,6 +425,26 @@ function make(opts) {
   grace.step();
   check('the first steps are a grace period, not a stall', grace.said[grace.said.length - 1].indexOf('step:') === 0,
     grace.said[grace.said.length - 1]);
+}
+{
+  // A profile keeps its posts outside both [role="feed"] and [role="main"] (12:21 PM: zero links on
+  // /omarzabdy while cScope counted four articles). Every top-level article counts now.
+  const link = (href) => ({ getAttribute: () => href });
+  const art = (href) => ({ parentElement: null, querySelectorAll: (sel) => (sel === 'a[href]' ? [link(href)] : []) });
+  const doc = {
+    querySelectorAll: (sel) => {
+      if (/\[role="feed"\] \[role="article"\]/.test(sel)) return [];
+      if (/\[role="main"\] \[role="article"\]/.test(sel)) return [];
+      if (/^\[role="article"\]$/.test(sel)) return [art('/omarzabdy/posts/777'), art('/omarzabdy/posts/888')];
+      return [];
+    },
+    querySelector: () => null,
+    href: 'https://www.facebook.com/omarzabdy',
+  };
+  const f = new Function('document', 'location', 'URL',
+    postSrc + '\n' + cut('cPostUrl') + '\n' + cut('fbcPostLinks') + '\nreturn fbcPostLinks;')(
+    doc, { href: 'https://www.facebook.com/omarzabdy', pathname: '/omarzabdy', search: '' }, URL)(4);
+  check('a profile outside both containers still yields its posts', f.length === 2, JSON.stringify(f));
 }
 {
   // The Discussion tab: navigation inside the group, never an action on a post.
