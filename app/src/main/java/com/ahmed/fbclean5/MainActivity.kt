@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), ShellView.Callbacks {
     private lateinit var web: WebView
     // Read on first use, not at start: the first paint does not wait for the page's scripts.
     private val cleanJs: String by lazy { assets.open("clean.js").bufferedReader().use { it.readText() } }
@@ -627,7 +627,10 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // The shell's two bars sit over the page instead of beside it: the page keeps the whole
+        // screen, scrolls under them, and the page layer adds the room they take (clean.js, shellPad).
+        // With the shell off this is exactly the FrameLayout the app had before.
+        val root = android.widget.FrameLayout(this)
         frame = android.widget.FrameLayout(this)
         // Same dark surface as the window: nothing white shows while a page is being rebuilt.
         frame.setBackgroundColor(0xFF18191A.toInt())
@@ -656,7 +659,7 @@ class MainActivity : Activity() {
         }
         errPanel = err
         frame.addView(err, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(frame, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val d = resources.displayMetrics.density
         val fab = TextView(this).apply {
@@ -678,6 +681,21 @@ class MainActivity : Activity() {
         menuInsetDp = 6
         fabLp = lp
         frame.addView(fab, lp)
+
+        // The app's own chrome. It is added after the page, so it draws over it, and it is the last
+        // word on what a tap in its own area means: nothing reaches the page underneath.
+        shellOn = sp.getBoolean("shell", true)
+        val sh = ShellView(this, this)
+        shell = sh
+        sh.setDark(sp.getBoolean("dark", false))
+        root.addView(sh.topBar, android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, sh.topPx, android.view.Gravity.TOP))
+        root.addView(sh.bottomBar, android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, sh.botPx, android.view.Gravity.BOTTOM))
+        sh.setShown(shellOn)
+        val startTab = Shell.activeFor(sp.getString("lastUrl", null))
+        sh.setActive(startTab)
+        shellTab = startTab.ifEmpty { "-" }
         setContentView(root)
 
         CookieManager.getInstance().setAcceptCookie(true)
@@ -909,6 +927,8 @@ class MainActivity : Activity() {
                 cleanInjected = false
                 fabWhy = "nav"
                 if (url != null) { lastUrl = url; pageKey = keyOf(url) }
+                shellTab = Shell.activeFor(url).ifEmpty { "-" }
+                runOnUiThread { try { shell?.setActive(Shell.activeFor(url)) } catch (_: Exception) {} }
                 // harvest.js is not injected here: at onPageStarted the document is empty, so there is
                 // nothing to harvest and the script was parsed for nothing. onPageFinished injects it
                 // once, when the page is actually there.
@@ -1164,6 +1184,17 @@ class MainActivity : Activity() {
     /** A page that never finishes must not leave a run hanging: each step gets its own ceiling. */
     private val batchWatch = Runnable { if (batchState.isNotEmpty()) batchStop("timeout") }
 
+    // ---------- the app's own shell (2026-12-22) ----------
+    /**
+     * The top bar and the five tabs. Built once at start and only shown or hidden by the setting, so
+     * turning the shell off never rebuilds the screen or the page.
+     */
+    private var shell: ShellView? = null
+    private var shellOn = false
+    /** Tab taps since the app started, and the tab that was last lit. Both go in the report. */
+    private var tabN = 0
+    private var shellTab = "-"
+
     private var fabLp: android.widget.FrameLayout.LayoutParams? = null
     /** The menu that is open, so Back can close it instead of leaving the page. */
     private var menuDlg: AlertDialog? = null
@@ -1323,6 +1354,11 @@ class MainActivity : Activity() {
             .put("pz", sp.getInt("pz", 100))
             .put("tz", sp.getInt("text", 100))
                         .put("words", words)
+            // The shell's own room in the page: the page layer pads the document by these, in CSS px,
+            // so the first post is not under the top bar and the last one is not under the tabs.
+            .put("shell", sp.getBoolean("shell", true))
+            .put("shellTop", shell?.topCss ?: 56)
+            .put("shellBottom", shell?.botCss ?: 64)
             .toString()
     }
 
@@ -1349,6 +1385,9 @@ class MainActivity : Activity() {
         // he comes back after a long absence. It is never a reload: it clicks Facebook's own "new
         // posts" control, so every post already loaded stays where it is and so does his place.
         val auto = cb("تحديث تلقائي: مرة كل يوم + لما أرجع بعد غياب طويل", "auto", true)
+        // The way out of the shell without a new build: off means the page is exactly as it was
+        // before 1.14.0 - no top bar, no tabs, and the page's own top banner back in place.
+        val shellCb = cb("شكل التطبيق الرسمي (شريط فوق وتابس تحت)", "shell", true)
 
         fun slider(title: String, min: Int, max: Int, cur: Int): SeekBar {
             val tv = TextView(this).apply { text = "$title: $cur%"; setPadding(0, 24, 0, 0) }
@@ -1398,10 +1437,16 @@ class MainActivity : Activity() {
                     .putBoolean("dark", dark.isChecked).putBoolean("fit", fit.isChecked)
                     .putBoolean("noreload", noreload.isChecked)
                     .putBoolean("auto", auto.isChecked)
+                    .putBoolean("shell", shellCb.isChecked)
                     .putInt("pz", pz.progress + 50).putInt("text", text.progress + 50).putInt("rtext", rtext.progress + 50)
                     .putString("words", words.text.toString())
                     .apply()
                 web.settings.textZoom = sp.getInt("text", 100)
+                // The shell is a view, not a setting the page reads: it is shown or hidden here, and
+                // the page layer is told in the config below whether to hide its own top banner.
+                shellOn = sp.getBoolean("shell", true)
+                shell?.setShown(shellOn)
+                shell?.setDark(sp.getBoolean("dark", false))
                 // The layer carries the settings it started with, so it is replaced before the reload
                 // that applies them.
                 installPageScript(web)
@@ -2328,7 +2373,7 @@ class MainActivity : Activity() {
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
-            "tap[swallow=" + ((web as? FbWebView)?.swallowed ?: 0) + "] fab[$fabWhy] restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
+            "tap[swallow=" + ((web as? FbWebView)?.swallowed ?: 0) + "] shell[" + (if (shellOn) "on" else "off") + " tab=$shellTab taps=$tabN] fab[$fabWhy] restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
             "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify}] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
@@ -2668,5 +2713,63 @@ class MainActivity : Activity() {
         }
         if (plan.steps < 0 && web.canGoBackOrForward(plan.steps)) web.goBackOrForward(plan.steps)
         else { homeN++; atNav = snap(); web.loadUrl(Cfg.HOME) }
+    }
+
+    // ---------- the app's own shell ----------
+
+    /**
+     * A tab tap. The tab bar is the app's, so a tap can only ever load a Facebook address the app
+     * chose ([Shell.tabs]) - or open the app's own menu, which is what «القائمة» is.
+     */
+    override fun onShellTab(id: String) {
+        if (id == Shell.MENU) { showMenu(false); return }
+        val tab = Shell.tabs.firstOrNull { it.id == id } ?: return
+        val url = tab.url ?: return
+        // A tap on the tab he is already on must not reload the page: that is the forced refresh he
+        // asked us to stop, and the feed is the page he is most often on.
+        if (Shell.isPageOf(tab, web.url)) { shellTab = id; shell?.setActive(id); return }
+        tabN++
+        shellTab = id
+        shell?.setActive(id)
+        atNav = snap()
+        try { web.loadUrl(url) } catch (_: Exception) {}
+    }
+
+    override fun onShellLogo() = shellGo(Cfg.HOME)
+
+    override fun onShellMessages() = shellGo(Shell.MESSAGES)
+
+    override fun onShellNotifications() = shellGo(Shell.NOTIFY_URL)
+
+    /** One navigation from the shell, with the same "do not reload the page you are on" rule. */
+    private fun shellGo(url: String) {
+        if (Shell.samePage(url, web.url)) return
+        tabN++
+        atNav = snap()
+        try { web.loadUrl(url) } catch (_: Exception) {}
+    }
+
+    /**
+     * Search is Facebook's own search, in the same WebView: the box takes the words and the result
+     * page is a normal page of the site, so Back, the download sniffer and the page layer all keep
+     * working on it. An empty box loads nothing.
+     */
+    override fun onShellSearch() {
+        val box = EditText(this).apply { hint = "ابحث في فيسبوك"; textSize = 16f; setSingleLine() }
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        box.setPadding(pad, pad, pad, pad)
+        AlertDialog.Builder(this)
+            .setTitle("بحث")
+            .setView(box)
+            .setPositiveButton("بحث") { _, _ ->
+                val q = box.text.toString()
+                if (Shell.canSearch(q)) {
+                    tabN++
+                    atNav = snap()
+                    try { web.loadUrl(Shell.searchUrl(q)) } catch (_: Exception) {}
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 }

@@ -18,6 +18,32 @@
   window.__fbc5 = true;
   var C = window.__fbcCfg || {};
 
+  // ---------- the app's own shell: the room its two bars take (2026-12-22) ----------
+  // The app draws a top bar and a tab bar of its own over the page (ShellView.kt), so the page has to
+  // leave those two strips empty. Two things are needed, and nothing else: the page's own top banner
+  // goes (the app's bar is in its place, and two top bars is exactly the look he did not ask for),
+  // and the document is padded by the height of both bars so the first post is not under the top bar
+  // and the last one is not under the tabs.
+  // A style value is a page px and the height is a screen value, so it is divided by the page zoom,
+  // like every other size in this file (LESSONS §8). Nothing here runs unless the shell is on: the
+  // setting turns it off and the page is exactly as it was before 1.14.0.
+  var SHELL_HIDE_BANNER = 'div[role="banner"]{display:none!important}';
+  function shellCss() { return C.shell ? SHELL_HIDE_BANNER : ''; }
+  var shellTopLast = -1, shellBotLast = -1;
+  function shellPad() {
+    try {
+      if (!C.shell) return;
+      var de = document.documentElement;
+      var zh = parseFloat(de.style.zoom) || 1;
+      var top = Math.round((C.shellTop || 56) / zh), bot = Math.round((C.shellBottom || 64) / zh);
+      if (top === shellTopLast && bot === shellBotLast) return;
+      shellTopLast = top; shellBotLast = bot;
+      de.style.setProperty('padding-top', top + 'px', 'important');
+      de.style.setProperty('padding-bottom', bot + 'px', 'important');
+    } catch (x) {}
+  }
+  shellPad();
+
   // His zoom complaint, in his words: «لما ادوس على المنشور او الصورة» - a tap (or a slow double tap) on
   // a post or a photo zoomed the page in. That is Chromium's double-tap zoom, not our page zoom:
   // touch-action:manipulation tells the browser to allow panning and pinching and nothing else, so a
@@ -28,6 +54,7 @@
   var css = 'html,body{touch-action:manipulation!important;-webkit-text-size-adjust:none!important;text-size-adjust:none!important}';
   if (C.bold) css += 'html:not(.fbc-reel) body *{font-weight:700!important}';
   if (C.dark) css += 'html{filter:invert(1) hue-rotate(180deg)}img,video,picture,canvas{filter:invert(1) hue-rotate(180deg)}';
+  if (C.shell) css += shellCss();
   {
     var st = document.createElement('style');
     st.textContent = css;
@@ -995,6 +1022,8 @@
       // fitReels, which divides by the zoom when it writes, so it works at any zoom.
       var want = (z >= 1) ? '' : String(z);
       if (de.style.zoom !== want) de.style.zoom = want;
+      // The shell's room is a screen size written in page px, so it follows the zoom.
+      shellPad();
     } catch (x) {}
   }
   pageZoom();

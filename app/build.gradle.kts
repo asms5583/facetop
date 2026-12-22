@@ -11,8 +11,8 @@ android {
         applicationId = "com.ahmed.fbclean5"
         minSdk = 29
         targetSdk = 34
-        versionCode = 98
-        versionName = "1.13.18"
+        versionCode = 99
+        versionName = "1.14.0"
     }
 
     // The signing key lives OUTSIDE the project, in private storage on the build machine, so every
@@ -38,7 +38,10 @@ android {
         // app has carried since 1.0), minify off. Only the debuggable flag differs from 1.2.
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            // -Punsigned builds the same release APK with no signature at all. The phone's key lives
+            // outside this repository, so a build for the phone is made here unsigned and signed on
+            // the machine that holds the key; a build with no key at all is what makes that possible.
+            signingConfig = if (project.hasProperty("unsigned")) null else signingConfigs.getByName("debug")
         }
     }
     compileOptions {
