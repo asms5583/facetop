@@ -42,7 +42,10 @@ function check(name, ok, detail) {
   const css = w.api.shellCss();
   check('shell on: the banner rule is added', css.indexOf('div[role="banner"]') === 0, css);
   check('shell on: the banner is hidden, not moved', css.indexOf('display:none') > 0, css);
-  check('shell on: nothing else is added', css === w.api.hide, css);
+  // 1.14.1: the page is also told to fit the screen width - Facebook's desktop layout is wider than
+  // the phone, and its text came out cut on both sides. Two rules in all, and nothing else.
+  check('shell on: the page is asked to fit the width', css.indexOf('min-width:0') > w.api.hide.length, css);
+  check('shell on: nothing else is added', css.indexOf(w.api.hide) === 0 && css.split('}').length === 4, css);
 }
 
 // 3. The default heights, at the page's own zoom.

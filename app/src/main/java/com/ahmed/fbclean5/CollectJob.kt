@@ -10,7 +10,7 @@ data class RawComment(
     val time: String,
     val text: String,
     /** What the link column actually points at: a post, or the page the post was read on. */
-    val src: String = "بوست",
+    val src: String = "post",
     /** A row that sits inside another row: a reply, not a comment. */
     val reply: Boolean = false
 )
@@ -150,40 +150,40 @@ object CollectJob {
     /** The raw export: one row per comment, post link first, then who said it, when, and what. */
     fun csv(rows: List<RawComment>): String {
         val sb = StringBuilder()
-        sb.append("لينك البوست,صاحب التعليق,التاريخ,التعليق,المصدر,النوع\n")
+        sb.append("Post link,Commenter,Date,Comment,Source,Kind\n")
         for (r in rows) {
             sb.append(csvCell(r.postUrl)).append(',')
                 .append(csvCell(r.author)).append(',')
                 .append(csvCell(r.time)).append(',')
                 .append(csvCell(r.text)).append(',')
                 .append(csvCell(r.src)).append(',')
-                .append(csvCell(if (r.reply) "رد" else "تعليق")).append('\n')
+                .append(csvCell(if (r.reply) "reply" else "comment")).append('\n')
         }
         return sb.toString()
     }
 
     /** A one-line summary of a run, for the dialog that ends it. */
     fun summary(posts: Int, comments: Int, stopped: String, where: String = "", total: Int = 0): String = when (stopped) {
-        "timecap" -> if (total > 0) "خلص الوقت: جمّعت $comments تعليق من $total."
-            else "خلص الوقت: جمّعت $comments تعليق."
-        "done" -> if (posts == 1 && total > 0) "خلصت: $comments تعليق من $total على البوست ده."
-            else if (posts == 1) "خلصت: $comments تعليق على البوست ده."
-            else "خلصت: $posts بوست و $comments تعليق."
-        "challenge" -> "وقفت: فيسبوك طالب تحقق أو حذّر. اتبعت $posts بوست و $comments تعليق قبل ما أقف."
-        "him" -> "وقفت زي ما طلبت. $posts بوست و $comments تعليق."
-        "noposts" -> if (where.isEmpty()) "ملقتش بوستات أفتحها على الصفحة دي."
-            else "ملقتش بوستات أفتحها في " + where + ". لو الجروب مقفول أو بوستاته في قسم تاني، افتح تبويب النقاش وشوفها ظاهرة، وبعدين جرّب تاني."
-        "openpost" -> "مقدرتش أطلع لينكات البوستات من الصفحة دي. افتح البوست نفسه (دوس على وقت نشره) وبعدين اختار «اجمع تعليقات البوست»."
-        "nocomments" -> "مفيش تعليقات على البوست ده."
-        "private" -> "الجروب ده مقفول أو خاص، فمش شايف بوستاته. لو انت عضو فيه، افتحه وشوف البوستات ظاهرة، وبعدين جرّب تاني."
-        "consent" -> "فيسبوك عارض شاشة موافقة (كوكيز أو شروط)، والصفحة اللي وراها فاضية. اقبلها مرة واحدة، وبعدين جرّب تاني."
-        "nojs" -> "الصفحة لسه بتحمّل. استنى ثانية وجرّب تاني."
-        "timeout" -> "الصفحة خدت وقت طويل، فوقفت. $posts بوست و $comments تعليق."
-        "left" -> "الصفحة خرجت من فيسبوك، فوقفت. $posts بوست و $comments تعليق."
-        "noscroll" -> "الصفحة مش بتتسكرول في التطبيق ده (جربت النافذة والحاوية والـscrollIntoView والعجلة). " +
-            "ابعت التقرير وأنا أظبطه على شكلها."
-        "login" -> "الصفحة طالعة شاشة دخول - التطبيق مش مسجل دخول فيها. سجّل دخولك في فيسبوك الأول وبعدين جرّب."
-        "home" -> "انت على الفيد الرئيسي. افتح الصفحة أو البوست اللي عايز تجمعه الأول، وبعدين افتح القائمة."
-        else -> "خلصت: $posts بوست و $comments تعليق."
+        "timecap" -> if (total > 0) "Out of time: collected $comments comments of $total."
+            else "Out of time: collected $comments comments."
+        "done" -> if (posts == 1 && total > 0) "Done: $comments comments of $total on this post."
+            else if (posts == 1) "Done: $comments comments on this post."
+            else "Done: $posts posts and $comments comments."
+        "challenge" -> "Stopped: Facebook asked for a check or warned. $posts posts and $comments comments were read before I stopped."
+        "him" -> "Stopped as you asked. $posts posts and $comments comments."
+        "noposts" -> if (where.isEmpty()) "No posts to open on this page."
+            else "No posts to open in " + where + ". If the group is closed or its posts are under another tab, open the Discussion tab, check they are visible, then try again."
+        "openpost" -> "I couldn't read the post links from this page. Open the post itself (tap its timestamp) and then choose Collect post comments."
+        "nocomments" -> "No comments on this post."
+        "private" -> "This group is closed or private, so its posts are not visible. If you are a member, open it, check the posts show, then try again."
+        "consent" -> "Facebook is showing a consent screen (cookies or terms) and the page behind it is empty. Accept it once, then try again."
+        "nojs" -> "The page is still loading. Wait a second and try again."
+        "timeout" -> "The page took too long, so I stopped. $posts posts and $comments comments."
+        "left" -> "The page left Facebook, so I stopped. $posts posts and $comments comments."
+        "noscroll" -> "The page does not scroll in this app (tried the window, the container, scrollIntoView and the wheel). " +
+            "Send the report and I will fit it to this page."
+        "login" -> "The page is a login screen - the app is not signed in. Sign in to Facebook first, then try again."
+        "home" -> "You are on the main feed. Open the page or post you want to collect first, then open the menu."
+        else -> "Done: $posts posts and $comments comments."
     }
 }

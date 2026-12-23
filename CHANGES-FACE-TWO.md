@@ -1,0 +1,289 @@
+# Face Two — a second, separate app built from FaceTop 1.14.0
+
+Ahmed asked (2026-12-22) for a separate copy of FaceTop he can install beside the working app, so he
+can try the new shell without touching the copy he uses every day.
+
+Same code as FaceTop 1.14.0. The only differences are the ones an app needs to stand on its own:
+
+| | FaceTop | Face Two |
+|---|---|---|
+| applicationId | `com.ahmed.fbclean5` | `com.ahmed.facetwo` |
+| app name | FaceTop | Face Two |
+| launcher icon | navy, white download arrow + teal bar | orange `F2` |
+| signing key | FaceTop key (`8bbbaf92…`) | its own key, `CN=Face Two` |
+| versionName / versionCode | 1.14.0 / 99 | 1.14.0 / 1 |
+
+**Where this file stops.** The rounds below are written up to 1.1.5 (vc18). The code on this branch
+is **1.2.9 (vc34)**, and the rounds between 1.1.5 and 1.2.9 are not written up here: read the code and
+`git log` on the branch for what changed after 1.1.5. The version row above is the 1.14.0 starting
+point, not the current build.
+
+Everything else is untouched: the download picker, ad hiding, return-to-the-same-post, the comment
+collector, settings, the top bar + five tabs shell (on by default), the report line and the log.
+
+User-visible strings that named the app were changed to "Face Two" so a report or a notification
+cannot be mistaken for FaceTop's: the report prefix (`Face Two report …`), the shared log subject, the
+download notification title, and the shell's logo (now `F2`).
+
+## Build
+
+```sh
+export FACE2_KEYSTORE=/path/to/face2.keystore
+export FACE2_KEYSTORE_PASS=...
+gradle assembleRelease
+```
+
+The keystore is `face-two/keys/face2.keystore`, alias `face2`, SHA-256
+`DB:AC:56:81:A3:11:BB:0C:3C:70:C2:5D:52:76:9B:78:09:80:97:8F:91:A4:DF:5C:28:2E:55:DD:81:AF:7D:AA`.
+It is Face Two's own key: nothing here can sign over FaceTop, and FaceTop can never install over Face Two.
+
+## Checked before delivery
+
+- `assembleRelease` clean, APK signed v2 with the key above (`apksigner verify`).
+- 155 unit tests, 0 failures. All 17 page harnesses pass (shell 14/14).
+- Not checked: how it looks on the phone, and the shell's tab addresses inside his logged-in session.
+
+## 1.14.1 (vc2) — the overlap, the floating button, English, width and type
+
+His screenshot from the phone (2026-12-22) showed the first post line under the top bar and a comment
+under the tabs, text cut on both sides, and the app's floating button over the page.
+
+- **The room is the app's now, not the page's.** The WebView is laid out between the two bars instead
+  of behind them, so nothing can sit under a bar whatever Facebook renders and whatever the page zoom
+  is. The page layer's own padding is off (the app passes 0) and Facebook's own top banner is still
+  hidden. The bars are effectively opaque now: the page no longer scrolls under the glass.
+- **The floating button is gone** from Face Two. It opened the app menu; the Menu tab opens the same
+  menu, so nothing is lost.
+- **English UI:** tabs (Home, Videos, Friends, Notifications, Menu), every menu item, the search
+  dialog, the error panel and the shell switch in the settings.
+- **No side clipping:** with the shell on, the page is told to fit the width
+  (`max-width:100%`, `min-width:0`, `overflow-x:hidden`), because Facebook's desktop layout is wider
+  than a 360 dp screen. His report had pz=100 and textzoom=100, so zoom was not the cause.
+- **Bigger, bolder type:** tab labels bold and auto-sized 9–14 sp (was 10.5), tab icons 26 dp, the F2
+  logo 23 sp, top bar 60 dp and tabs 72 dp.
+
+Checked: clean release build, signature, package/version from the APK, the new rule inside
+`assets/clean.js`, 155 unit tests with no failures, all 17 page harnesses (shell 15/15, after the
+harness was taught the second shell rule). Not checked: the look on his phone.
+
+## 1.0 (vc3) — English throughout, and a shell that looks like the official app
+
+His decision (2026-12-22): carry Face Two to a first stable release called 1.0.
+
+- **English everywhere.** Every user-facing string in the app is English now: the settings screen and
+  all its switches and sliders, every dialog and toast, the download and compression notifications,
+  the collector's messages and its CSV headers, the error and diagnostics screens, the search box and
+  the error panel. The only Arabic left in the code is what the page layer matches on (Facebook's own
+  Arabic labels such as "مموّل" and "عرض المزيد"), which is not text the app shows.
+- **The shell now copies the official app's chrome.**
+  - Flat bars instead of the glass panel: white `#FFFFFF` in the light theme, `#242526` in the dark
+    one, with a hairline `#E4E6EB` / `#3E4042` edge. No gradient, no rounded corner, no elevation.
+  - The tab you are on is Facebook blue `#1877F2` in both themes; the others are `#65676B` (light) /
+    `#B0B3B8` (dark), the same greys the official app uses.
+  - Top bar 56 dp with 24 dp icons and 44 dp touch targets, logo on the left in an English layout,
+    search / messages / notifications on the right - the official arrangement.
+  - Tab bar 56 dp, 24 dp icons, labels 11 sp bold that shrink to 9 sp rather than being cut.
+- Version 1.0, `versionCode 3`, signed with Face Two's own key (installs over 1.14.1).
+- The way back is untouched: Settings -> "Official app look (top bar + tabs)" turns the shell off and
+  the page is exactly FaceTop's.
+
+Checked: clean release build, signature and package/version read back from the APK, 155 unit tests
+with no failures, all 17 page harnesses, and an audit that no Kotlin string shown to the user is still
+Arabic. Not checked: the look on his phone - there is no emulator here, so the sizes are measured, not
+seen.
+
+## 1.0.3 (vc6) — the round of fixes after his first tests
+
+- **The feed stopped after one post.** 1.0's width rule (`overflow-x:hidden` on `html,body`) made the
+  document itself the scroller, so Facebook's feed never asked for the next page. Removed. What is
+  left is only `body{min-width:0}` and `div[role="main"]{max-width:100%}`, which say nothing about
+  overflow or height.
+- **The comment box could not be tapped.** The double-tap guard refused the second tap blindly; his
+  report showed `tap[swallow=4]` with the taps in the middle of the page. It now asks the page what is
+  under the finger (`elementFromPoint`) and refuses the second tap only on the page's own background.
+  A field, a button or a link always gets its taps; an unanswered question also passes.
+- **"Notifications" was cut** to "Notificati" in a fifth of a 360 dp bar. The tab is called **Alerts**.
+- **The keyboard covered the page.** The activity now declares `windowSoftInputMode="adjustResize"`,
+  so the window shrinks and the page sits above the keyboard instead of under the tab bar.
+- **Facebook's round pencil button** (it opens "New message") is hidden by its accessible name only:
+  `[role="button"][aria-label*="New message" i]` and the Arabic equivalent. The comment box and every
+  other button are untouched.
+
+Checked: build, signature, package/version from the APK, `windowSoftInputMode` read back from the
+built manifest, the new rules present in `assets/clean.js`, 155 unit tests, 17 harnesses. Not checked:
+any of it on his phone - especially whether the pencil's aria-label on his account matches the rule.
+
+## 1.0.6 (vc9) — the keyboard, the background, the lowest button, and the player box
+
+- **The tab bar steps out of the keyboard's way.** While the keyboard is up the tab bar is hidden and
+  the page takes its height, so a reply box at the bottom of the page is not half under the bar. The
+  keyboard is detected from the window's visible frame (no extra library, same behaviour on every
+  supported Android).
+- **Text size reset to 100, once.** A stored 159 made every page huge; the slider still works after it.
+- **The page is no longer paused when he leaves the app.** `WebView.onPause()` stops JavaScript
+  timers, and Facebook reads that silence as a dropped connection - the white "Your internet
+  connection was restored" banner. It is called only when the activity is really finishing, so the
+  page, its socket and its place are all still there on return, with no reload and no restore.
+- **Auto refresh is off by default** (his rule: no automatic refresh).
+- **"Download the lowest" now means it.** Every rendition in his manifest reported the same
+  `height`, so the minimum tied and the first row - 540p - won. The height now comes from the
+  rendition's own label ("144p"), with bitrate as the tie-break. A unit test reproduces his exact
+  list (540 down to 144) and asserts 144p is chosen.
+- **The video player's box is not ours to clamp.** `div[role="main"]{max-width:100%}` was moving
+  Facebook's player (his two reports: the same `paused=0`, but the video box at x=-70 and 350x300).
+  Removed; only `body{min-width:0}` is left.
+
+Checked: build, signature, package/version from the APK, the rules read back from `assets/clean.js`,
+156 unit tests with no failures, all 17 page harnesses. Not checked: any of it on his phone.
+
+## 1.0.7 (vc10) — video: nothing of ours on it, and no fit pass
+
+His decision (2026-12-22): no popup player work, videos play in the feed, and nothing of ours sits
+over a video or resizes it.
+
+- `fitReels()` returns at once while the shell is on: no width fit, no height write, no transform on
+  a video element. The picture is Facebook's to lay out.
+- The three-button strip (sound / pause / fullscreen) is not drawn in the shell build. One control is
+  left: an **X** in the top-right corner of the picture, which closes the video (Back). It sits in the
+  one corner Facebook leaves empty - its back arrow is top-left and its controls run along the bottom.
+- Not done, on purpose: centring the video. The last time anything of ours touched the player's
+  container (the `role=main` clamp in 1.0.3) it moved the video to x=-70 and broke playback. If it
+  still reads as off-centre, the safe next step is `object-position:center` on the video element only.
+
+Checked: build, signature, version, all 17 page harnesses (player-button, fit-valve, fit-oscillation,
+reel-size, reel-height-tick included), 156 unit tests. Not checked: the X on his screen.
+
+## 1.0.8 (vc11) — ads: the same markers, read precisely
+
+His rule (2026-12-22): ads are many, but a wider filter costs him real posts, so identify the
+sponsored unit itself and leave anything uncertain visible.
+
+- The exact marker is unchanged and decides on its own: `[data-ad-rendering-role]` / `[data-ad-preview]`.
+- The label fallback is tighter in two ways. "Sponsored" must be a whole word, so a real post that
+  says "sponsored by ..." is not hidden. And the label is only looked for in the post's header (the
+  first 200 characters, where Facebook prints it), never in the body.
+- The Arabic spellings are matched as whole words too: «مموّل», «مُموَّل», «ممول», «ممولة»,
+  «إعلان ممول». A post whose text merely contains «الممول» no longer matches.
+- Nothing was widened. A unit-style check of the pattern: "Sponsored" and "Sponsored · 2h" match;
+  "sponsored by our partner", "منشور عن التسويق الممول جدا" and "الممولة" do not.
+
+Checked: build, signature, version, the new rule read back from `assets/clean.js`, 156 unit tests,
+all 17 page harnesses. Not checked: on his feed.
+
+## 1.0.9 (vc12) — one X, and only where it belongs
+
+- The reels page already carries Facebook's own close button in its header. Ours is not drawn on the
+  reels routes at all now, so that screen has one X, the site's own.
+- The X we do draw (the feed overlay player) is a 22 px glyph in the same 56 px target, in the
+  top-right corner of the picture. At 30 px it read as a big white cross over the video.
+- Everything else is 1.0.8: no fit pass and no geometry change on any video while the shell is on, the
+  ads rule tightened, the background pause removed, the lowest-quality button fixed.
+
+Delivered through catbox this time (`https://files.catbox.moe/49wvii.apk`): gofile.io was not
+answering from the build machine (timeouts on the upload endpoint and on its home page), and the
+downloaded file was checked against the built APK's MD5.
+
+## 1.1.0 (vc13) — the strip he knows, with the playback that works
+
+His choice (2026-12-22): the shape from the earlier build - three buttons over the picture - with
+today's working playback, i.e. without the `role=main` clamp that froze it.
+
+- The three buttons (sound / pause / fullscreen) are drawn again, as the strip they were before the
+  shell work hid them.
+- The fit pass still does not run while the shell is on, and nothing of ours writes a size or a
+  transform on a video element: the playback path is the one that works, not the one that froze.
+- The close control is its own small X (20 px glyph, 44 px target) in the top-right corner of the
+  picture, drawn only in the feed overlay. It is not drawn on the reels routes, where Facebook's own
+  close button is already there - one X per screen.
+
+Checked: build, signature, version, all 17 page harnesses, 156 unit tests. Not checked: on his phone.
+Delivered on catbox (gofile.io was timing out from the build machine); the downloaded file was checked
+against the built APK's MD5.
+
+## 1.1.1 (vc14) — the two fixes the review pointed at
+
+From the 1.0.3 / 1.1.0 comparison (2026-12-22):
+
+- **Reels is fitted again.** `fitReels()` no longer returns on the reels routes while the shell is on:
+  the width fit is what makes a reel fill the screen instead of sitting small against the left edge.
+  In the feed and in posts it still never runs.
+- **A tap on a feed video no longer leaves the feed.** A capture-phase click listener takes a tap
+  that lands on a `<video>` inside `[role="feed"]`, stops Facebook's navigation, and clicks the play
+  button Facebook itself draws on that video (falling back to `v.play()`). Only that case: a tap
+  anywhere else on the page, and any page that is not the feed, is untouched.
+- Nothing else changed: the three-button strip, the small X in the picture's corner, no
+  `role=main` clamp, ads rule, background pause, lowest-quality button.
+
+Checked: build, signature, version, 156 unit tests, all 17 page harnesses, JS parses.
+Not checked: on his phone - the tap interception is the one that needs his eyes.
+
+## 1.1.2 (vc15) — the double tap on a feed video
+
+His instruction (2026-12-22): the side video page opens when he double-taps a video, and that is what
+must stop. Single-tap behaviour stays as it is in 1.1.1.
+
+- The double-tap guard now also refuses the second tap when the first one landed on a `<video>` - and
+  only on the main feed (`location.pathname` is `/`). Elsewhere a tap on a video keeps exactly the
+  behaviour it had.
+- The guard still never refuses a tap on a field, a button or a link: the comment box keeps every tap
+  it gets, which is what the 1.0.2 version of this code fixed.
+- The scroll-follow change made for the strip was reverted before this build: the video path is 1.1.1's.
+
+Checked: build, signature, version, 156 unit tests, all 17 page harnesses. Not checked: on his phone.
+
+## 1.1.3 (vc16) — back to the 1.0.3 video path, minus the rule that froze it
+
+His instruction (2026-12-22): 1.0.3 as the base, remove the `div[role="main"]` clamp, change nothing
+else about video.
+
+- The fit pass runs again everywhere, as it did in 1.0.3.
+- The strip is the three buttons (sound / pause / fullscreen), and nothing else of ours is drawn on a
+  video: no X, no extra control.
+- No tap interception: a tap on a video behaves exactly as it does in the site.
+- The `role=main` clamp is not there - that rule is what moved the player to x=-70 and froze it.
+- One deliberate difference from 1.0.3: its stylesheet also carried
+  `html,body{max-width:100%;overflow-x:hidden}`, and that rule is what made the feed load a single
+  post. It is not restored; the smallest form (`body{min-width:0}`) is kept, which still lets the page
+  fit the width without turning the document into the scroller.
+- Everything that is not video is untouched: English UI, the official-look shell, the keyboard and tab
+  bar behaviour, the text-size reset, no background pause, the ads rule, the lowest-quality button.
+
+Checked: build, signature, version, 156 unit tests, all 17 page harnesses. Not checked: on his phone.
+
+## 1.1.4 (vc17) — a video tap stays in the feed, at the WebView's own hook
+
+Approved approach (2026-12-22): keep 1.0.3's video path, and stop the navigation that takes him into
+the post page - at the Android level, with our own code, not with a synthetic click.
+
+- `FbWebView` already asked the page what is under every tap (`elementFromPoint`); it now also records
+  when that answer was a video (`lastVideoTapAt`), and exposes `touchedVideoWithin(ms)`.
+- `shouldOverrideUrlLoading` cancels a navigation only when both hold: the last touch was a video no
+  more than 800 ms ago, and the target is a post, a permalink, a reel, a video page or `/watch/?v=`.
+  Anything else navigates exactly as Facebook asked.
+- After cancelling, `playVisibleVideo()` plays the largest visible `<video>` by calling the element
+  itself. Faceboost's own notes (`PipScripts.kt`) say why a synthetic click cannot do this: Facebook's
+  player checks `event.isTrusted` and ignores events no finger produced, while `play()` works.
+- The comment box is 1.0.6's fix: the tab bar hides while the keyboard is up (measured from the
+  window's visible frame) and the page takes its height.
+- Not in this build: our X on a video, the click interception from 1.1.1, any PiP or floating window,
+  and the fit guard from 1.0.7 - the fit runs as it did in 1.0.3.
+- Still carried from earlier builds and untouched here: English UI, the official-look shell, the text
+  size reset, no background pause, the tighter ads rule, the lowest-quality button, the hidden
+  Facebook compose button.
+
+Checked: build, signature, version, 156 unit tests, all 17 page harnesses. Not checked: the navigation
+guard on his phone - it depends on what his own Facebook page reports under a tap.
+
+## 1.1.5 (vc18) — the tap lands on the player box, and the video can start
+
+From his 1.1.4 report: the tap target was `div[role=presentation]` labelled "Video player", not the
+`<video>` element, so a guard that required a video under the finger never matched; and `paused=1`
+afterwards, so nothing played.
+
+- The page-side hit test now counts the presentation wrapper that holds a video as the video, so the
+  ordinary feed video is recognised exactly like the one that behaved.
+- `mediaPlaybackRequiresUserGesture = false` on the WebView: a `play()` the page did not ask for was
+  being refused, which is why the element stayed paused after the navigation was cancelled.
+- The report has a new `vnav=` counter: how many navigations were cancelled as video taps.
+
+Checked: build, signature, version, 156 unit tests, all 17 page harnesses. Not checked: on his phone.

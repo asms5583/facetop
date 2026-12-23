@@ -35,10 +35,12 @@ class ShellView(private val a: Activity, private val cb: Callbacks) {
     private fun dp(v: Float): Int = (v * d).toInt()
 
     /** The bars' heights on screen, and the same numbers in CSS px (1 CSS px is 1 dp in the WebView). */
-    val topPx: Int = dp(56f)
-    val botPx: Int = dp(64f)
-    val topCss: Int = 56
-    val botCss: Int = 64
+    // No header at all: the search moved into the tab bar, so the top bar has nothing left to hold,
+    // and every dp it kept was a dp the posts did not get (his instruction, 2026-12-22).
+    val topPx: Int = 0
+    val botPx: Int = dp(56f)
+    val topCss: Int = 0
+    val botCss: Int = 56
 
     val topBar: LinearLayout
     val bottomBar: LinearLayout
@@ -58,15 +60,19 @@ class ShellView(private val a: Activity, private val cb: Callbacks) {
 
     // ---------- drawing ----------
 
-    /** A soft glass panel: a translucent gradient, a hairline edge and rounded corners on one side. */
-    private fun glass(roundTop: Boolean): GradientDrawable {
-        val top = if (dark) 0xEE1C1E22.toInt() else 0xEEFFFFFF.toInt()
-        val bottom = if (dark) 0xDC141618.toInt() else 0xDCF2F3F5.toInt()
-        val g = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
-        val r = dp(20f).toFloat()
-        g.cornerRadii = if (roundTop) floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-        else floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
-        g.setStroke(dp(1f).coerceAtLeast(1), if (dark) 0x33FFFFFF else 0x22000000)
+    /**
+     * The bar's surface, the official app's way: flat white in the light theme, flat #242526 in the
+     * dark one, and a hairline on the edge that faces the page. No gradient, no rounded corner, no
+     * glass - 1.14.1 showed that a translucent bar over the page reads as content bleeding into it.
+     */
+    private fun barBg(): GradientDrawable {
+        // Soft grey, not black: the bar sits over the page all day and he asked for eye comfort.
+        val bg = if (dark) 0xFF242529.toInt() else 0xFFFFFFFF.toInt()
+        val line = if (dark) 0xFF35363B.toInt() else 0xFFE4E6EB.toInt()
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.RECTANGLE
+        g.setColor(bg)
+        g.setStroke(dp(1f).coerceAtLeast(1), line)
         return g
     }
 
@@ -96,29 +102,20 @@ class ShellView(private val a: Activity, private val cb: Callbacks) {
         val bar = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12f), 0, dp(8f), 0)
-            background = glass(false)
+            setPadding(dp(8f), 0, dp(8f), 0)
+            background = barBg()
             // A bar that is not clickable lets the page behind it take the touch, so a tap on the
             // empty part of the bar would scroll the feed. It swallows its own taps instead.
             isClickable = true
             setOnClickListener { }
-            elevation = dp(8f).toFloat()
+            elevation = 0f
         }
-        val logo = TextView(a).apply {
-            text = "F+T"
-            setTextColor(0xFFFF7A1A.toInt())
-            textSize = 20f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER
-            isClickable = true
-            setPadding(dp(4f), dp(8f), dp(12f), dp(8f))
-            setOnClickListener { cb.onShellLogo() }
-        }
-        bar.addView(logo)
-        bar.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
+        // Search only. The F2 logo, the messages button and the notifications button are gone: the
+        // last two duplicate Facebook's own page and the logo says nothing (his 2026-12-22
+        // instruction), and all three were taking the room the posts need. The search keeps the
+        // space they leave, at the same edge the logo sat on.
         bar.addView(iconButton(R.drawable.ic_shell_search) { cb.onShellSearch() })
-        bar.addView(iconButton(R.drawable.ic_shell_chat) { cb.onShellMessages() })
-        bar.addView(iconButton(R.drawable.ic_shell_bell) { cb.onShellNotifications() })
+        bar.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
         return bar
     }
 
@@ -126,10 +123,10 @@ class ShellView(private val a: Activity, private val cb: Callbacks) {
         val bar = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = glass(true)
+            background = barBg()
             isClickable = true
             setOnClickListener { }
-            elevation = dp(12f).toFloat()
+            elevation = 0f
         }
         Shell.tabs.forEach { tab ->
             val cell = LinearLayout(a).apply {
@@ -143,8 +140,8 @@ class ShellView(private val a: Activity, private val cb: Callbacks) {
             val iv = icon(
                 when (tab.id) {
                     Shell.HOME -> R.drawable.ic_shell_home
-                    Shell.VIDEO -> R.drawable.ic_shell_video
-                    Shell.FRIENDS -> R.drawable.ic_shell_friends
+                    Shell.SEARCH -> R.drawable.ic_shell_search
+                    Shell.MESSAGES_ID -> R.drawable.ic_shell_chat
                     Shell.NOTIFY -> R.drawable.ic_shell_bell
                     else -> R.drawable.ic_shell_menu
                 }
@@ -152,10 +149,19 @@ class ShellView(private val a: Activity, private val cb: Callbacks) {
             iv.layoutParams = LinearLayout.LayoutParams(dp(24f), dp(24f))
             val label = TextView(a).apply {
                 text = tab.label
-                textSize = 10.5f
+                // Sized in dp, not sp. His system font scale is large, and an sp label grew with it
+                // until the five labels were wider than their own columns and read as sitting
+                // between the icons instead of under them (his screenshot, 2026-12-22). A tab label
+                // is part of the bar's geometry, so it follows the bar, not the font setting.
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(10f).toFloat())
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(3f), 0, 0)
                 maxLines = 1
+                // Exactly the column's width, so the label is centred on the icon above it and can
+                // never spill into the next tab.
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             }
             cell.addView(iv)
             cell.addView(label)
@@ -175,16 +181,18 @@ class ShellView(private val a: Activity, private val cb: Callbacks) {
     }
 
     private fun applyPalette() {
-        topBar.background = glass(false)
-        bottomBar.background = glass(true)
-        val plain = if (dark) Color.WHITE else 0xFF1C1E21.toInt()
+        topBar.background = barBg()
+        bottomBar.background = barBg()
+        // The official top bar's icons are the same grey as the tab icons, not black.
+        val plain = if (dark) 0xFFB0B3B8.toInt() else 0xFF65676B.toInt()
         topIcons.forEach { it.setColorFilter(plain) }
         paintTabs()
     }
 
     private fun paintTabs() {
-        val on = if (dark) Color.WHITE else 0xFF1877F2.toInt()
-        val off = if (dark) 0xFF8E9094.toInt() else 0xFF65676B.toInt()
+        // His accent in the dark shell: one muted orange, never the bright one (2026-11-06, 2026-12-03).
+        val on = if (dark) 0xFFD98A45.toInt() else 0xFF1877F2.toInt()
+        val off = if (dark) 0xFFB0B3B8.toInt() else 0xFF65676B.toInt()
         tabViews.forEach { (id, _) ->
             val selected = id == active
             tabIcons[id]?.setColorFilter(if (selected) on else off)

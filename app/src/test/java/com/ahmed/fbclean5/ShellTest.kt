@@ -14,20 +14,26 @@ import org.junit.Test
 class ShellTest {
 
     @Test fun fiveTabsInTheOrderHeAskedFor() {
-        assertEquals(listOf("home", "video", "friends", "notify", "menu"), Shell.tabs.map { it.id })
+        assertEquals(listOf("home", "search", "messages", "notify", "menu"), Shell.tabs.map { it.id })
         assertEquals(5, Shell.tabs.size)
     }
 
-    @Test fun everyTabHasAnArabicLabel() {
+    // Face Two is the English build (2026-12-22), so the label is checked for being there and being
+    // short enough to fit a fifth of the bar - not for being Arabic.
+    @Test fun everyTabHasALabel() {
         Shell.tabs.forEach { tab ->
             assertTrue("label for " + tab.id, tab.label.isNotBlank())
-            assertTrue("label for " + tab.id + " must be Arabic", tab.label.any { it in '\u0600'..'\u06FF' })
+            assertTrue("label for " + tab.id + " must fit the bar", tab.label.length <= 14)
         }
+        assertEquals(Shell.tabs.size, Shell.tabs.map { it.label }.distinct().size)
     }
 
-    @Test fun onlyTheMenuTabHasNoPage() {
-        Shell.tabs.filter { it.id != Shell.MENU }.forEach { assertTrue(it.id, it.url != null) }
+    // Menu opens the app's own menu and Search opens its own dialog: neither loads a page.
+    @Test fun theMenuAndTheSearchOpenNoPage() {
+        Shell.tabs.filter { it.id != Shell.MENU && it.id != Shell.SEARCH }
+            .forEach { assertTrue(it.id, it.url != null) }
         assertNull(Shell.tabs.first { it.id == Shell.MENU }.url)
+        assertNull(Shell.tabs.first { it.id == Shell.SEARCH }.url)
     }
 
     @Test fun everyPageTabIsAFacebookAddress() {
@@ -42,19 +48,23 @@ class ShellTest {
         assertEquals(Shell.HOME, Shell.activeFor("https://www.facebook.com/?ref=bookmarks"))
     }
 
-    @Test fun theVideoTabCoversWatchVideosAndReels() {
-        assertEquals(Shell.VIDEO, Shell.activeFor("https://www.facebook.com/watch/"))
-        assertEquals(Shell.VIDEO, Shell.activeFor("https://www.facebook.com/watch/?ref=tab"))
-        assertEquals(Shell.VIDEO, Shell.activeFor("https://www.facebook.com/videos/12345"))
-        assertEquals(Shell.VIDEO, Shell.activeFor("https://www.facebook.com/reel/9988"))
-        assertEquals(Shell.VIDEO, Shell.activeFor("https://www.facebook.com/reels/"))
+    // Videos and Friends lost their tabs on 2026-12-22; their pages are unchanged, they just light
+    // nothing in the bar.
+    @Test fun theRemovedTabsPagesBelongToNoTab() {
+        assertEquals("", Shell.activeFor("https://www.facebook.com/watch/"))
+        assertEquals("", Shell.activeFor("https://www.facebook.com/watch/?ref=tab"))
+        assertEquals("", Shell.activeFor("https://www.facebook.com/videos/12345"))
+        assertEquals("", Shell.activeFor("https://www.facebook.com/reel/9988"))
+        assertEquals("", Shell.activeFor("https://www.facebook.com/reels/"))
+        assertEquals("", Shell.activeFor("https://www.facebook.com/friends/"))
+        assertEquals("", Shell.activeFor("https://www.facebook.com/friends/requests"))
     }
 
-    @Test fun theFriendsTabAndTheNotificationsTab() {
-        assertEquals(Shell.FRIENDS, Shell.activeFor("https://www.facebook.com/friends/"))
-        assertEquals(Shell.FRIENDS, Shell.activeFor("https://www.facebook.com/friends/requests"))
+    @Test fun theAlertsAndMessagesTabs() {
         assertEquals(Shell.NOTIFY, Shell.activeFor("https://www.facebook.com/notifications"))
         assertEquals(Shell.NOTIFY, Shell.activeFor("https://www.facebook.com/notifications/123"))
+        assertEquals(Shell.MESSAGES_ID, Shell.activeFor("https://www.facebook.com/messages/"))
+        assertEquals(Shell.MESSAGES_ID, Shell.activeFor("https://www.facebook.com/messages/t/42"))
     }
 
     @Test fun aPostAProfileOrAGroupBelongsToNoTab() {

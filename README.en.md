@@ -1,4 +1,4 @@
-# FaceTop — `com.ahmed.fbclean5`
+# FaceTop / Face Two
 
 A small Android app that opens Facebook in a WebView and makes reading it calmer. The feed keeps its
 place when you come back to it, Back returns to the feed in one press, ad and tracker hosts are
@@ -6,8 +6,14 @@ blocked before they load, the video controls are a strip beside the picture inst
 downloads are written to the gallery (with an optional on-device recompression), and the
 finished-download notification opens the file itself.
 
+> **This branch (`face-two`) is Face Two** — a separate copy of FaceTop 1.14.0 that installs beside it,
+> so the new shell can be tried without touching the app he uses every day. Package
+> `com.ahmed.facetwo`, version **1.2.9** (`versionCode 34`), and its own signing key, which is **not**
+> in this repository (see `SIGNING.md`). The build history is `CHANGES-FACE-TWO.md`. The tools, the
+> page harnesses and the notes are shared with `main`, so a fix made here moves back to `main` unchanged.
+
 - Kotlin, no third-party runtime libraries (JUnit is the only test dependency).
-- `minSdk 29`, `targetSdk 34`, package `com.ahmed.fbclean5`, current version **1.7** (`versionCode 41`).
+- `minSdk 29`, `targetSdk 34`, package `com.ahmed.facetwo` (the Kotlin namespace is still `com.ahmed.fbclean5`), current version **1.2.9** (`versionCode 34`).
 - Personal, private build. Not on Google Play, and not meant to be.
 
 ## Build

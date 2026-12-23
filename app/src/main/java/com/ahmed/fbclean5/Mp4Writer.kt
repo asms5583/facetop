@@ -51,7 +51,7 @@ object Mp4Writer {
         require(tracks.isNotEmpty())
         val recs = tracks.map { Rec(it) }
         recs.forEach { it.advance() }
-        if (recs.any { it.cur == null }) throw Exception("ملف فاضي")
+        if (recs.any { it.cur == null }) throw Exception("empty file")
         val base = recs.minOf { it.cur!!.timeUs }
 
         RandomAccessFile(out, "rw").use { f ->
@@ -78,7 +78,7 @@ object Mp4Writer {
                 r.advance()
             }
             val mdatSize = pos - mdatStart
-            if (mdatSize > 0xFFFFFFFFL || pos > 0xFFFFFFFFL) throw Exception("الملف كبير أوي")
+            if (mdatSize > 0xFFFFFFFFL || pos > 0xFFFFFFFFL) throw Exception("the file is too big")
             val moovBytes = moov(recs)
             f.write(moovBytes)
             f.seek(mdatStart)
@@ -262,7 +262,7 @@ object Mp4Writer {
     }
 
     private fun mp4a(t: Track): ByteArray {
-        val csd = t.csd ?: throw Exception("مفيش إعدادات الصوت")
+        val csd = t.csd ?: throw Exception("no audio settings")
         val dcd = desc(4, bytes {
             writeByte(0x40); writeByte(0x15)
             writeByte(0); writeShort(0)

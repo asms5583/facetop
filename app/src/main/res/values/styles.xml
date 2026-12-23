@@ -1,8 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Dark window so a reload or a rebuilt page shows a dark surface, not a white flash. -->
-    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#18191A</item>
-        <item name="android:colorBackground">#18191A</item>
+    <!-- His look, recorded 2026-12-03 and 2026-11-06: a soft dark grey rather than a heavy black,
+         off-white text, and one muted orange accent - no high contrast, no bright orange. The whole
+         app chrome follows it: the tab bar, the app's menu, the settings screen and every dialog. -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#1C1D21</item>
+        <item name="android:colorBackground">#1C1D21</item>
+        <item name="android:colorPrimary">#242526</item>
+        <item name="android:colorPrimaryDark">#1C1D21</item>
+        <item name="android:colorAccent">#D98A45</item>
+        <item name="android:textColorPrimary">#E8E8EA</item>
+        <item name="android:textColorSecondary">#A9ACB2</item>
+        <item name="android:textColorHint">#8A8D93</item>
+        <item name="android:alertDialogTheme">@style/DarkDialog</item>
+        <item name="android:buttonStyle">@android:style/Widget.Material.Button</item>
+    </style>
+
+    <!-- Dialogs: same soft grey, off-white words, muted orange for the buttons. -->
+    <style name="DarkDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">#242529</item>
+        <item name="android:colorAccent">#D98A45</item>
+        <item name="android:textColorPrimary">#E8E8EA</item>
+        <item name="android:textColorSecondary">#A9ACB2</item>
     </style>
 </resources>
