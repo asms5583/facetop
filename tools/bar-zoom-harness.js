@@ -85,10 +85,10 @@ function run(env) {
     cut('showBar') + '\n' + cut('hideBar') + '\n' + cut('barTick') +
     '\nreturn { barTick: barTick, barReport: barReport };';
   const f = new Function('document', 'innerWidth', 'innerHeight', 'getComputedStyle', 'ensureBar',
-    'onReelPath', 'location', 'movedN0', body);
+    'onReelPath', 'location', 'movedN0', 'C', body);
   const api = f(env.document, env.iw, env.ih, (el) => (el && el.__fixed ? { position: 'fixed' } : { position: 'static' }),
     () => env.bar, () => /^\/(reel|reels)(\/|$)/.test(env.path),
-    { pathname: env.path.split('?')[0], search: env.path.indexOf('?') < 0 ? '' : env.path.slice(env.path.indexOf('?')) }, 0);
+    { pathname: env.path.split('?')[0], search: env.path.indexOf('?') < 0 ? '' : env.path.slice(env.path.indexOf('?')) }, 0, { shell: !!env.shell });
   api.barTick();
   env.bar.report = api.barReport(env.video);
   return env.bar;
@@ -352,6 +352,16 @@ function run(env) {
   // A video page he opened is still a player, fixed or not.
   const videoPage = state({ path: '/videos/456/' });
   check('a video page keeps the strip', videoPage.shown, 'display=' + videoPage.display);
+}
+
+// barTick reads C.shell. Without C the harness threw inside barTick's try/catch and nothing was
+// drawn, so both settings are pinned here: the shell leaves the reels routes to Facebook.
+for (const shell of [false, true]) {
+  const env = makeEnv({ zh: 1, iw: 360, ih: 735, top: 0, w: 360, h: 640, vw: 720, vh: 1280, path: '/reel/123' });
+  env.shell = shell;
+  const bar = run(env);
+  check('reel page, shell ' + (shell ? 'on: no strip' : 'off: strip shown'),
+    shell ? bar.__props.display !== 'flex' : bar.__props.display === 'flex', 'display=' + bar.__props.display);
 }
 
 const failed = results.filter(r => !r).length;
