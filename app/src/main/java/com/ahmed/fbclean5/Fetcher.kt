@@ -81,7 +81,7 @@ object Fetcher {
         allow: (String) -> Boolean,
     ) {
         val h = URL(url).host
-        if (!allow(h)) throw Exception("رابط غير مسموح")
+        if (!allow(h)) throw Exception("blocked address")
         val meta = File(dest.path + ".src")
         val metaUrl = if (meta.exists()) meta.readText().lineSequence().firstOrNull() else null
         if (dest.exists() && !Resume.sameSource(metaUrl, url)) {
@@ -121,7 +121,7 @@ object Fetcher {
                 try { Thread.sleep(Resume.nextDelayMs(attempt)) } catch (_: InterruptedException) {}
             }
         }
-        throw last ?: Exception("فشل التنزيل")
+        throw last ?: Exception("download failed")
     }
 
     /**
@@ -145,11 +145,11 @@ object Fetcher {
             if (code !in intArrayOf(301, 302, 303, 307, 308)) return c
             val loc = c.getHeaderField("Location")
             c.disconnect()
-            if (loc == null) throw Refused("تحويل بدون عنوان")
+            if (loc == null) throw Refused("redirect without a location")
             cur = URL(cur, loc)
-            if (!allow(cur.host)) throw Refused("رابط غير مسموح")
+            if (!allow(cur.host)) throw Refused("blocked address")
         }
-        throw Refused("تحويلات كتير")
+        throw Refused("too many redirects")
     }
 
     /** Remove a link's file and its sidecar, once nothing needs them any more. */
@@ -208,7 +208,7 @@ object Fetcher {
             // show up as a half-written file and a vague "No space left" at the very end.
             val need = (if (total > 0) total - (if (append) have else 0L) else 0L) + SPARE_BYTES
             val free = dest.absoluteFile.parentFile?.usableSpace ?: Long.MAX_VALUE
-            if (free < need) throw Refused("المساحة مش كفاية: محتاج ${need / 1048576} ميجا فاضية")
+            if (free < need) throw Refused("not enough space: needs ${need / 1048576} MB free")
             // Remember the size as soon as the server states it. It used to be written only after a
             // pass finished, which is when the sidecar is deleted, so a resume never had a size to
             // compare and the changed-file check could not fire.
@@ -227,13 +227,13 @@ object Fetcher {
                         if (now - lastNote > 500) {
                             lastNote = now
                             val p = if (total > 0) from + ((to - from) * done / total).toInt() else -1
-                            note(if (append) "$label (استكمال)" else label, p)
+                            note(if (append) "$label (resumed)" else label, p)
                         }
                     }
                 }
             }
             // A short read is a dropped connection, not a finished file: keep the bytes and retry.
-            if (total > 0 && dest.length() < total) throw Exception("ناقص ${total - dest.length()} بايت")
+            if (total > 0 && dest.length() < total) throw Exception("${total - dest.length()} bytes short")
             meta.writeText(url + "\n" + total)
         } finally {
             c.disconnect()

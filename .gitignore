@@ -12,6 +12,7 @@ captures/
 *.log
 
 # Local config and signing material (never commit these)
+keys/
 local.properties
 keystore.properties
 signing.properties

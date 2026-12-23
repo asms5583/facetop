@@ -34,4 +34,15 @@ class QualityTest {
         assertNull(Quality.estimatedBytes(p240, audio.copy(bw = 0), 672.3))
         assertEquals(100_000L, Quality.estimatedBytes(p240.copy(kind = "p"), audio, 10.0))
     }
+
+    // 2026-12-22: every row of the manifest carried the same rep.height, so "the lowest" pointed at
+    // the 540p row at the top of a descending list. The label is what he picks by.
+    @Test fun theLowestIsTheSmallestLabelEvenWhenEveryRowReportsOneHeight() {
+        val rows = listOf(540, 480, 360, 270, 240, 180, 144).map {
+            Manifests.Rep(url = "https://x/$it", bw = it * 2L, codec = "av01", label = "${it}p", kind = "v", height = 300)
+        }
+        val audio = Manifests.Rep(url = "https://x/a", bw = 64L, codec = "mp4a.40.2", label = "", kind = "a", height = 0)
+        val low = Quality.lowestMatched(rows, audio, 60.0, 60.0)
+        assertEquals(144, Quality.height(low!!))
+    }
 }

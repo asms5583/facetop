@@ -56,7 +56,7 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH, "التنزيلات", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH, "Downloads", NotificationManager.IMPORTANCE_LOW))
         // A second tap while a download is running must not touch that download. 1.1 posted a fresh
         // foreground notification over it and then removed it, so the progress vanished, and it
         // stopped the service with the newest startId, which is the running download's service.
@@ -65,12 +65,12 @@ class DownloadService : Service() {
         // running download's own last notification, so what the reader sees does not change.
         latestStartId = startId
         if (!running.compareAndSet(false, true)) {
-            startForeground(1, lastNote ?: note("جاري التحضير…", -1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            toast("في تنزيل شغال، استنى يخلص")
+            startForeground(1, lastNote ?: note("Preparing…", -1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            toast("A download is running, wait for it to finish")
             return START_NOT_STICKY
         }
 
-        startForeground(1, note("جاري التحضير…", -1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        startForeground(1, note("Preparing…", -1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         prune()
         val kind = intent?.getStringExtra("kind") ?: "video"
         val v = intent?.getStringExtra("v")
@@ -90,16 +90,16 @@ class DownloadService : Service() {
         Thread {
             try {
                 if (kind == "image") doImage(v) else doVideo(v, a, vc, cmp)
-                val m = if (tail.isEmpty()) "تم الحفظ في المعرض" else "تم الحفظ في المعرض · $tail"
+                val m = if (tail.isEmpty()) "Saved to the gallery" else "Saved to the gallery · $tail"
                 toast(m)
                 result(m)
             } catch (e: Fetcher.HttpStatus) {
                 val m = if (e.code == 403 || e.code == 404 || e.code == 410)
-                    "الرابط خلص. شغّل الفيديو تاني واضغط تنزيل من جديد"
-                else "فشل التنزيل: ${e.message}"
+                    "The link expired. Play the video again and tap download again"
+                else "Download failed: ${e.message}"
                 toast(m); result(m)
             } catch (e: Exception) {
-                toast("فشل التنزيل: ${e.message}"); result("فشل التنزيل: ${e.message}")
+                toast("Download failed: ${e.message}"); result("Download failed: ${e.message}")
             } finally {
                 finish()
             }
@@ -118,7 +118,7 @@ class DownloadService : Service() {
     private fun note(text: String, pct: Int): Notification {
         val b = Notification.Builder(this, CH)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("FaceTop")
+            .setContentTitle("Face Two")
             .setContentText(text)
             .setOngoing(true)
         if (pct >= 0) b.setProgress(100, pct, false) else b.setProgress(0, 0, true)
@@ -135,7 +135,7 @@ class DownloadService : Service() {
         try {
             val b = Notification.Builder(this, CH)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("FaceTop")
+                .setContentTitle("Face Two")
                 .setContentText(text)
                 .setAutoCancel(true)
             // Open the file straight from the shade, in the app that shows it - the gallery for a
@@ -166,7 +166,7 @@ class DownloadService : Service() {
 
     private fun doImage(url: String) {
         val f = part("i", url, ".jpg")
-        fetch(url, f, "تنزيل الصورة", 0, 100)
+        fetch(url, f, "Downloading the picture", 0, 100)
         save(f, "FB_${System.currentTimeMillis()}.jpg", "image/jpeg", false)
         Fetcher.discard(f)
     }
@@ -187,12 +187,12 @@ class DownloadService : Service() {
     }
 
     private fun doVideo2(v: String, a: String?, vc: String, t: Long, vf: File, cmp: Boolean) {
-        fetch(v, vf, "تنزيل الفيديو", 0, if (a != null) 70 else 100)
+        fetch(v, vf, "Downloading the video", 0, if (a != null) 70 else 100)
         var out = vf
         if (a != null) {
             val af = part("a", a, ".mp4")
-            fetch(a, af, "تنزيل الصوت", 70, 90)
-            nm.notify(1, note("دمج الصوت والفيديو…", 92))
+            fetch(a, af, "Downloading the audio", 70, 90)
+            nm.notify(1, note("Merging audio and video…", 92))
             out = File(cacheDir, "m_$t.mp4")
             try {
                 if (isVp9(vf)) remuxVp9(vf, af, out, vc) else mux(vf, af, out)
@@ -266,7 +266,7 @@ class DownloadService : Service() {
             val aIdx = track(aEx, "audio/")
             val vf = vEx.getTrackFormat(vIdx)
             val af = aEx.getTrackFormat(aIdx)
-            if ((af.getString(android.media.MediaFormat.KEY_MIME) ?: "") != "audio/mp4a-latm") throw Exception("الصوت مش AAC")
+            if ((af.getString(android.media.MediaFormat.KEY_MIME) ?: "") != "audio/mp4a-latm") throw Exception("the audio is not AAC")
             vEx.selectTrack(vIdx); aEx.selectTrack(aIdx)
             val rate = af.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
             val ch = af.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
@@ -275,7 +275,7 @@ class DownloadService : Service() {
                 ByteArray(b.remaining()).also { b.get(it) }
             } else {
                 val idx = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000).indexOf(rate)
-                if (idx < 0) throw Exception("إعدادات الصوت ناقصة")
+                if (idx < 0) throw Exception("the audio settings are missing")
                 byteArrayOf(((2 shl 3) or (idx shr 1)).toByte(), (((idx and 1) shl 7) or (ch shl 3)).toByte())
             }
             val rot = if (vf.containsKey(android.media.MediaFormat.KEY_ROTATION)) vf.getInteger(android.media.MediaFormat.KEY_ROTATION) else 0
@@ -307,7 +307,7 @@ class DownloadService : Service() {
                 (if (ok) "ok" else "FAILED")
             if (!ok) {
                 try { out.delete() } catch (_: Exception) {}
-                throw Exception("الملف الناتج مش سليم ($lastVerify)")
+                throw Exception("the result is not a valid file ($lastVerify)")
             }
         } finally { chk.release() }
     }
@@ -343,10 +343,10 @@ class DownloadService : Service() {
             val vf = vEx.getTrackFormat(vIdx)
             val af = aEx.getTrackFormat(aIdx)
             val vt = try { m.addTrack(vf) } catch (e: Exception) {
-                throw Exception("فيديو غير مدعوم: ${vf.getString(android.media.MediaFormat.KEY_MIME)}")
+                throw Exception("unsupported video: ${vf.getString(android.media.MediaFormat.KEY_MIME)}")
             }
             val at = try { m.addTrack(af) } catch (e: Exception) {
-                throw Exception("صوت غير مدعوم: ${af.getString(android.media.MediaFormat.KEY_MIME)}")
+                throw Exception("unsupported audio: ${af.getString(android.media.MediaFormat.KEY_MIME)}")
             }
             m.start()
             started = true
@@ -430,7 +430,7 @@ class DownloadService : Service() {
             val mime = ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME) ?: ""
             if (mime.startsWith(prefix)) return i
         }
-        throw Exception("مفيش مسار $prefix في الملف")
+        throw Exception("no $prefix track in the file")
     }
 
     private fun copy(ex: MediaExtractor, m: MediaMuxer, track: Int) {
@@ -457,16 +457,16 @@ class DownloadService : Service() {
         val orig = f.length()
         val po = try { Transcoder.probe(f) } catch (e: Exception) { Transcoder.Probe(true, false, 0, false) }
         val br = Compress.targetBitrate(orig, po.durUs / 1_000_000.0)
-        if (br <= 0) { tail = Compress.failedText("مدة الفيديو غير معروفة"); return }
+        if (br <= 0) { tail = Compress.failedText("the video length is unknown"); return }
         // Room for the copy beside the original: they both exist until the copy is verified.
         if (cacheDir.usableSpace < orig + 32L * 1024 * 1024) {
-            tail = Compress.failedText("مفيش مساحة كفاية")
+            tail = Compress.failedText("not enough free space")
             return
         }
         val cf = File(cacheDir, "c_$t.mp4")
-        nm.notify(1, note("ضغط الفيديو… 0%", 0))
+        nm.notify(1, note("Compressing the video… 0%", 0))
         try {
-            Transcoder.run(f, cf, br) { p -> nm.notify(1, note("ضغط الفيديو… $p%", p)) }
+            Transcoder.run(f, cf, br) { p -> nm.notify(1, note("Compressing the video… $p%", p)) }
         } catch (e: Exception) {
             cf.delete()
             tail = Compress.failedText((e.message ?: e.javaClass.simpleName).take(60))
@@ -484,7 +484,7 @@ class DownloadService : Service() {
             save(cf, "FB_${t}_small.mp4", "video/mp4", true)
         } catch (e: Exception) {
             cf.delete()
-            tail = Compress.failedText("مقدرتش أحفظ النسخة المضغوطة")
+            tail = Compress.failedText("could not save the compressed copy")
             return
         }
         try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}

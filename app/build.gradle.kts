@@ -8,27 +8,28 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.ahmed.fbclean5"
+        applicationId = "com.ahmed.facetwo"
         minSdk = 29
         targetSdk = 34
-        versionCode = 99
-        versionName = "1.14.0"
+        versionCode = 34
+        versionName = "1.2.9"
     }
 
     // The signing key lives OUTSIDE the project, in private storage on the build machine, so every
     // build is signed with the same key and installs over the previous version without putting the
-    // key in the repo. Point FB5_KEYSTORE at it, or leave the default.
-    // SHA-256 of the key this line must keep using: 8bbbaf92a5962aea54405310af9fa4faa06303db5ce94f9742a337d53067624e
-    // (changed with 1.8.1 on 2026-12-14: the earlier key was not on the build machine, so this build
-    // starts a new key and the phone had to uninstall the old FaceTop once. Keep this one.)
-    val keyStorePath: String = System.getenv("FB5_KEYSTORE")
-        ?: (System.getProperty("user.home") + "/.fbc5/keys/debug.keystore")
-    val keyStorePass: String = System.getenv("FB5_KEYSTORE_PASS") ?: "android"
+    // key in the repo. Point FACE2_KEYSTORE at it, or leave the default.
+    // Face Two is its own app with its own key (alias face2, certificate CN=Face Two): a different
+    // applicationId and a different key from FaceTop. Nothing here reads FaceTop's key, so a Face Two
+    // build can never be signed with it by accident, and FaceTop can never install over Face Two.
+    // See SIGNING.md. The key and its password are never in this repository.
+    val keyStorePath: String = System.getenv("FACE2_KEYSTORE")
+        ?: (System.getProperty("user.home") + "/.face2/keys/face2.keystore")
+    val keyStorePass: String = System.getenv("FACE2_KEYSTORE_PASS") ?: ""
     signingConfigs {
         getByName("debug") {
             storeFile = file(keyStorePath)
             storePassword = keyStorePass
-            keyAlias = "androiddebugkey"
+            keyAlias = "face2"
             keyPassword = keyStorePass
         }
     }

@@ -27,15 +27,32 @@
   // A style value is a page px and the height is a screen value, so it is divided by the page zoom,
   // like every other size in this file (LESSONS §8). Nothing here runs unless the shell is on: the
   // setting turns it off and the page is exactly as it was before 1.14.0.
-  var SHELL_HIDE_BANNER = 'div[role="banner"]{display:none!important}';
-  function shellCss() { return C.shell ? SHELL_HIDE_BANNER : ''; }
+  // Facebook's own banner is NOT hidden any more. The app has no top bar since 1.2.0, so there is
+  // nothing to replace it with - and hiding it with display:none took its height out of the page
+  // after Facebook had already laid the page out, which shifted everything up by the banner's height
+  // and made a tap land on the row BELOW the one he touched (his 1.2.4 report: he tapped a row and
+  // the Dashboard opened). The page now keeps the geometry Facebook gave it.
+  var SHELL_HIDE_BANNER = '';
+  // Facebook's desktop page carries a minimum width, so on a phone it comes out wider than the
+  // screen and the text is cut on both sides. Only that minimum is dropped - nothing is said about
+  // overflow or height, because html/body overflow turns the document itself into the scroller and
+  // Facebook's own feed then never asks for the next page (1.0 loaded one post and stopped).
+  var SHELL_FIT = 'body{min-width:0!important}';
+  // div[role="main"] was clamped here too, and that is what moved Facebook's own video player:
+  // his two reports differ only in the player's box (video at x=-70, 350x300, children zero-height)
+  // while the element itself reports paused=0. A player container is not ours to resize.
+  // Facebook's own floating compose button (the round pencil that opens "New message") sits
+  // over the page in the bottom corner. It is the site's, not the app's, and he does not want it.
+  // Matched by its own accessible name only, so the comment box and every other button stay.
+  var SHELL_NO_COMPOSE = '[role="button"][aria-label*="New message" i],[role="button"][aria-label*="رسالة جديدة" i]{display:none!important}';
+  function shellCss() { return C.shell ? SHELL_FIT + SHELL_NO_COMPOSE : ''; }
   var shellTopLast = -1, shellBotLast = -1;
   function shellPad() {
     try {
       if (!C.shell) return;
       var de = document.documentElement;
       var zh = parseFloat(de.style.zoom) || 1;
-      var top = Math.round((C.shellTop || 56) / zh), bot = Math.round((C.shellBottom || 64) / zh);
+      var top = Math.round((C.shellTop == null ? 56 : C.shellTop) / zh), bot = Math.round((C.shellBottom == null ? 64 : C.shellBottom) / zh);
       if (top === shellTopLast && bot === shellBotLast) return;
       shellTopLast = top; shellBotLast = bot;
       de.style.setProperty('padding-top', top + 'px', 'important');
@@ -70,7 +87,9 @@
     }
   }
 
-  var ADS = /(Sponsored|مُموَّل|مموّل|ممول|إعلان ممول|ممولة)/;
+  // "Sponsored" only as a whole word: a real post that merely says "sponsored by ..." in its body is
+  // not an ad unit, and hiding it costs him a post he wanted to read.
+  var ADS = /(^|[^\p{L}])(Sponsored|إعلان ممول|ممول|ممولة)($|[^\p{L}])/u;
   // Arabic writes the same word several ways: «مُموَّل» with a damma and a shadda, «مموّل» with the
   // shadda alone, «ممول» with neither. A plain match on one of them misses the others, and the shadda
   // sits between the two و-bearing letters, so no substring of the plain form matches the marked one.
@@ -81,7 +100,9 @@
   }
   function isAd(t) {
     if (ADS.test(t)) return true;
-    return /(^|[^\p{L}])(ممول|ممولة)($|[^\p{L}])/u.test(deMark(t));
+    // The marked spellings («مُموَّل», «مموّل») are tested with their marks removed, so one pattern
+    // covers all three ways Arabic writes it - and still only as a whole word.
+    return ADS.test(deMark(t));
   }
   var SUGG = /(Suggested for you|Pages you may like|You might like|Groups you may like|Suggested for You|Because you follow|People you may know|Suggested groups|Suggested pages|Suggested reels|مقترح لك|مقترحات لك|أشخاص قد تعرفهم|مجموعات مقترحة|صفحات مقترحة)/;
   var STR = /^\s*(Follow|Join|Join group|Add friend|Add Friend|متابعة|انضمام|الانضمام إلى المجموعة|إضافة صديق|إضافة كصديق)\s*$/;
@@ -118,7 +139,11 @@
 
   function shouldHide(el, t) {
     // A sponsored label is a sponsored label wherever it appears, so that rule stays page-wide.
-    if (C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || isAd(t.slice(0, 600)))) return true;
+    // The rendered ad role is exact and decides on its own. The label is the fallback, and it is only
+    // looked for in the post's header (the author line and the timestamp), never in the body: that is
+    // where Facebook prints it, and reading the whole post is what hid real posts that mentioned the
+    // word (his rule, 2026-12-22: never hide a post that only looks like an ad).
+    if (C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || isAd(t.slice(0, 200)))) return true;
     // The other three are feed concepts - a suggested post, a stranger's post, a reel in the feed - and
     // applied outside the feed they eat the page they are meant to clean up. The clearest case is search:
     // every page and person in the results carries a Follow/Join button, so "hide strangers" hid the
@@ -185,8 +210,11 @@
       if (shouldHide(el, t)) hide(el, C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || isAd(t.slice(0, 600))));
       if (io && (el.__fbc >= 4)) { try { io.unobserve(el); } catch (x) {} }
     }
-    hideComposer();
-  // ---------- comment writing is off ----------
+    // hideComposer() is no longer called: he wants to comment on a video without leaving the feed
+    // (2026-12-22), and hiding Facebook's own composer was what made that impossible. The function
+    // stays below, unused, because the December decision it came from (hiding it made the app
+    // lighter) may come back as a setting.
+  // ---------- comment writing is off (kept for reference, not called) ----------
   // «إضافة التعليقات غير فعالة» و«بتاخد وقت رهيب»، ثم القرار: «شيل إضافة التعليقات خالص من النسخة
   // الجاية ونطورها بعدين» (2026-12-18). The only place a comment can be typed in this app is
   // Facebook's own composer, so the composer is hidden wherever it appears: the bar docked under the
@@ -309,6 +337,7 @@
 
   function fitReels() {
     if (!C.fit) return;
+
     // No sizing of any kind on a feed video, overlay player included.
     if (fbcHomePath()) {
       var hv = mainVideo();
@@ -656,7 +685,13 @@
       if (f) f.click();
       else { var v = mainVideo(); if (v && v.requestFullscreen) { try { v.requestFullscreen(); } catch (x) {} } }
     });
+    // The shell build keeps one control and only one: an X that closes the video he opened. Nothing
+    // of ours over the picture beyond that (his decision, 2026-12-22).
+    // The strip itself is the three buttons he knows from the last build (sound, pause, fullscreen).
+    // The close control is a separate small X in the picture's corner, drawn only in the feed overlay
+    // and never on the reels routes, where Facebook has its own.
     [m, pp, fs].forEach(function (b) { b.style.pointerEvents = 'auto'; bar.appendChild(b); });
+
     (document.body || document.documentElement).appendChild(bar);
     return bar;
   }
@@ -841,6 +876,7 @@
   }
   window.__fbcPlayer = function () { return playerOn; };
   var barState = '-';
+
   function barTick() {
     try {
       // On the feed the strip cannot belong to a post - the only video it could belong to is one he
@@ -848,6 +884,11 @@
       // the page every tick to establish that was the most expensive thing the tick did there: 12
       // videos, 12 forced layout reads, eight times a second, for a strip that stays hidden.
       if (fbcHomePath()) { hideBar(bar); barState = 'feed-skip'; return; }
+      // The reels page already carries Facebook's own close button in its header. Ours would be the
+      // second X on the same screen (his screenshot, 2026-12-22), so on the reels routes ours is not
+      // drawn at all: one X, and it is the site's own.
+      var route0 = barRoute();
+      if (C.shell && (route0 === 'reels' || route0 === 'reel-detail')) { hideBar(bar); barState = 'shell-reels'; return; }
       // In true fullscreen only the fullscreen element's subtree is rendered, so the row has to live
       // inside it. 1.0-1.2 skipped fullscreen entirely; 1.3 shows the row there, above the seek bar.
       var fsEl = document.fullscreenElement;
@@ -892,6 +933,9 @@
       var INSET = 10;
       // A short landscape player cannot hold the tall strip. It gets the same strip turned on its side
       // - the shape a player's controls have anyway - which fits a picture as short as 86 px.
+      // The popup player is left exactly as the last release had it (his decision, 2026-12-22: he
+      // does not want to be taken inside the player). The horizontal row that was planned under the
+      // timeline is not built - the strip keeps the shape and place it already had.
       var horiz = pr.width >= ROW_H + INSET * 2 && pr.height >= ROW_W + INSET * 2 &&
         (pr.height < ROW_H + INSET * 2 || pr.width < ROW_W + INSET * 2);
       var BW = horiz ? ROW_H : ROW_W, BH = horiz ? ROW_W : ROW_H;
@@ -1011,18 +1055,283 @@
   }
   window.__fbcCapN = function () { return capN; };
 
-  // Zoom out the whole page (100 = off). Not applied on reels, and not on a video page either: the
-  // page zoom shrinks the player with everything else, which is half of "the video is small there".
+  // ---- playing a video ourselves (2026-12-22) ----
+  // The largest video on screen, which is the one a tap was aimed at.
+  function pickVisibleVideo() {
+    var vs = document.querySelectorAll('video'), best = null, ba = 0;
+    for (var i = 0; i < vs.length; i++) {
+      var r = vs[i].getBoundingClientRect();
+      var a = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) *
+        Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+      if (a > ba) { ba = a; best = vs[i]; }
+    }
+    return best;
+  }
+  // A direct play() starts the element, but Facebook's own player does not know it did: it pauses the
+  // video again and shows "Resume reel" (his recording, 2026-12-22). So after playing, watch for that
+  // and play again - at most three times, and only while the picture is still on screen, so it can
+  // never become a loop.
+  window.__fbcPlayKeep = function () {
+    try {
+      var v = pickVisibleVideo();
+      if (!v) return;
+      // He paused it himself: playing it again would be us overruling him.
+      window.__fbcUserPaused = 0;
+      var tries = 0;
+      try { v.muted = false; } catch (x) {}
+      try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (x) {}
+      var onPause = function () {
+        // A pause we caused ourselves (his tap) is not Facebook interrupting playback.
+        if (window.__fbcSelfPauseAt && Date.now() - window.__fbcSelfPauseAt < 600) return;
+        if (window.__fbcUserPaused) { v.removeEventListener('pause', onPause); return; }
+        if (tries >= 3) { v.removeEventListener('pause', onPause); return; }
+        tries++;
+        setTimeout(function () {
+          try {
+            var r = v.getBoundingClientRect();
+            var visible = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight;
+            if (visible && v.paused && !window.__fbcUserPaused) {
+              var q = v.play();
+              if (q && q.catch) q.catch(function () {});
+            }
+          } catch (x) {}
+        }, 250);
+      };
+      v.addEventListener('pause', onPause);
+      setTimeout(function () { v.removeEventListener('pause', onPause); }, 8000);
+    } catch (x) {}
+  };
+
+  // A tap on a feed video belongs to the video: it plays it, and a later tap pauses it. The tap
+  // never reaches Facebook's own handler, which is what opened the side page with the post inside it
+  // (his instruction, 2026-12-22: everything in the feed, no leaving it).
+  //
+  // 1.1.6 missed every tap: the rule skipped anything inside button/[role=button]/a, and Facebook
+  // wraps the whole player in exactly that, so the guard stepped aside and Facebook took the tap.
+  // Now only the player's own controls (sound, volume, fullscreen) are left to Facebook; everything
+  // else on the picture is ours. The tap is taken on pointerup as well as click, because Facebook
+  // acts on the pointer event first - by the time a click arrives the viewer is already opening.
+  if (!window.__fbcVideoTap) {
+    window.__fbcVideoTap = 1;
+    window.__fbcVC = 0;      // taps left to Facebook: its own player controls
+    window.__fbcVT = 0;      // taps taken from Facebook
+    window.__fbcVP = 0;      // ... that started playback
+    window.__fbcVS = 0;      // ... that paused it
+    window.__fbcVX = '';     // why the last tap was left alone
+    var lastOwnTap = 0, downAt = 0, downX = 0, downY = 0, lastPointerTapAt = 0;
+    // Facebook's own controls must keep working (his 1.1.7 report: «الازرار لا تعمل»). They are
+    // matched by structure, not by an English label: a button, a slider, a progress bar or a menu
+    // item inside the player belongs to Facebook. The one button that is not theirs is the big
+    // play overlay, and the one that is not a control at all is the wrapper that CONTAINS the
+    // picture - that wrapper is the picture's surface, and a tap on it is ours.
+    var isControl = function (el, v) {
+      for (var e = el; e && e !== document.body; e = e.parentElement) {
+        var tag = e.tagName;
+        var role = (e.getAttribute && e.getAttribute('role')) || '';
+        var ctl = tag === 'BUTTON' || tag === 'INPUT' || tag === 'A' ||
+          role === 'button' || role === 'slider' || role === 'menuitem' ||
+          role === 'progressbar' || role === 'link';
+        if (!ctl) continue;
+        if (v && e.contains(v)) continue;
+        var a = ((e.getAttribute && e.getAttribute('aria-label')) || '').trim();
+        if (/^(play video|resume|تشغيل الفيديو|استئناف)/i.test(a)) return false;
+        return true;
+      }
+      return false;
+    };
+    // Facebook does not wrap every control in a button: the CC and settings controls are often a
+    // plain div with a label. A small labelled thing sitting on the picture is a control; the
+    // picture itself, and the caption over it, are large.
+    var smallLabeled = function (el, v) {
+      for (var e = el, i = 0; e && e !== document.body && i < 4; e = e.parentElement, i++) {
+        if (v && e.contains(v)) return false;
+        var a = (e.getAttribute && e.getAttribute('aria-label')) || '';
+        if (!a.trim()) continue;
+        var r = e.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.width <= 96 && r.height <= 96) return true;
+      }
+      return false;
+    };
+    var videoOf = function (el) {
+      if (!el || !el.closest) return null;
+      if (el.tagName === 'VIDEO') return el;
+      var v = el.closest('video');
+      if (v) return v;
+      var p = el.closest('[role=presentation]');
+      if (p) { var q = p.querySelector('video'); if (q) return q; }
+      return null;
+    };
+    var videoAtPoint = function (x, y) {
+      var vs = document.querySelectorAll('video');
+      for (var i = 0; i < vs.length; i++) {
+        var r = vs[i].getBoundingClientRect();
+        if (r.width < 40 || r.height < 40) continue;
+        if (x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8) return vs[i];
+      }
+      return null;
+    };
+    // Facebook's poster button sits on top of the picture; once we are playing it is in the way.
+    var hidePoster = function (v) {
+      try {
+        var box = v.closest('[role=presentation]') || v.parentElement;
+        if (!box) return;
+        var bs = box.querySelectorAll('[role=button],button');
+        for (var i = 0; i < bs.length; i++) {
+          var a = (bs[i].getAttribute('aria-label') || '').trim();
+          if (/^(play video|تشغيل الفيديو)/i.test(a)) {
+            bs[i].style.opacity = '0';
+            bs[i].style.pointerEvents = 'none';
+          }
+        }
+      } catch (x) {}
+    };
+    var take = function (e, kind) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      var v = videoOf(t);
+      if (!v) v = videoAtPoint(e.clientX || 0, e.clientY || 0);
+      if (!v) { window.__fbcVX = 'novid'; return; }
+      if (isControl(t, v) || smallLabeled(t, v)) { window.__fbcVC = (window.__fbcVC || 0) + 1; window.__fbcVX = 'control'; return; }
+      try {
+        var rl = (t.getAttribute && t.getAttribute('role')) || '';
+        var lb = '';
+        for (var q = t, k = 0; q && q !== document.body && k < 4; q = q.parentElement, k++) {
+          var la = (q.getAttribute && q.getAttribute('aria-label')) || '';
+          if (la.trim()) { lb = la.trim().slice(0, 20); break; }
+        }
+        window.__fbcVLast = t.tagName.toLowerCase() + ':' + rl + ':' + lb;
+      } catch (x) {}
+      if (kind === 'pointerup') {
+        // A drag or a long press is not a tap on the picture.
+        if (Date.now() - downAt > 600) return;
+        if (Math.abs((e.clientX || 0) - downX) > 12 || Math.abs((e.clientY || 0) - downY) > 12) return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      window.__fbcVT++;
+      var now = Date.now();
+      // One finger is one tap. Android's WebView delivers the click up to ~300 ms after the
+      // pointerup, and handling both turned every single tap into a play immediately followed by
+      // a pause - his 1.1.7 report showed play=16 pause=16 with the video left paused.
+      if (kind === 'click' && lastPointerTapAt && now - lastPointerTapAt < 1000) return;
+      if (now - lastOwnTap < 250) return;
+      lastOwnTap = now;
+      if (kind === 'pointerup') lastPointerTapAt = now;
+      try {
+        // Absolute, not a toggle of our own: the element's own state decides. Facebook pauses it
+        // behind our back, so what we did last time says nothing about what it is doing now.
+        if (v.paused) {
+          window.__fbcUserPaused = 0;
+          window.__fbcSelfPauseAt = 0;
+          window.__fbcVP++;
+          window.__fbcTapPlayAt = Date.now();
+          try { v.__fbcOurs = 1; } catch (x) {}
+          hidePoster(v);
+          if (window.__fbcPlayKeep) window.__fbcPlayKeep();
+          else { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
+        } else {
+          window.__fbcVS++;
+          window.__fbcUserPaused = 1;
+          window.__fbcSelfPauseAt = Date.now();
+          v.pause();
+        }
+      } catch (x) {}
+    };
+    document.addEventListener('pointerdown', function (e) {
+      downAt = Date.now(); downX = e.clientX || 0; downY = e.clientY || 0;
+    }, true);
+    document.addEventListener('pointerup', function (e) { take(e, 'pointerup'); }, true);
+    document.addEventListener('click', function (e) { take(e, 'click'); }, true);
+  }
+
+  // Facebook's own "You are currently offline. Refresh" banner, after the app comes back from the
+  // background: the page is never paused by us (see MainActivity.onPause), so what dropped is the
+  // socket the OS took away while he was in another app, and Facebook's monitor shows its banner
+  // even though the phone is online. Kotlin only calls this when the system says a network is up:
+  // it tells the page it is online again so Facebook retries by itself, and hides that one banner -
+  // the one that carries a Refresh control and says offline - so he is not told a lie. A real
+  // offline state still shows, because then this is never called.
+  window.__fbcOnline = function () {
+    try { window.dispatchEvent(new Event('online')); } catch (x) {}
+    try { document.dispatchEvent(new Event('online')); } catch (x) {}
+    try {
+      var RE = /(currently offline|you are offline|no internet|أنت غير متصل|انت غير متصل|لا يوجد اتصال)/i;
+      var REF = /^(refresh|تحديث|إعادة المحاولة|اعد المحاولة)$/i;
+      var bs = document.querySelectorAll('[role=button],button,a');
+      for (var i = 0; i < bs.length && i < 400; i++) {
+        var b = bs[i];
+        var lab = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).trim();
+        if (!REF.test(lab)) continue;
+        var box = b.parentElement, hop = 0;
+        while (box && box !== document.body && hop < 4) {
+          var t = (box.textContent || '').trim();
+          if (t.length < 90 && RE.test(t)) {
+            box.style.setProperty('display', 'none', 'important');
+            window.__fbcOffN = (window.__fbcOffN || 0) + 1;
+            break;
+          }
+          box = box.parentElement; hop++;
+        }
+      }
+    } catch (x) {}
+  };
+
+  // No autoplay in the feed (his instruction, 2026-12-22): a video stays still until he taps it.
+  // Only the feed - a reel and a video page are meant to play. Nothing else about the player is
+  // touched: the download, the strip and the quality buttons are exactly as they were.
+  function stopAutoplay() {
+    try {
+      if (C.noauto === false) return;
+      if (!(location.pathname === '/' || location.pathname === '')) return;
+      // A video we started with his own tap is his to keep.
+      if (window.__fbcTapPlayAt && Date.now() - window.__fbcTapPlayAt < 8000) return;
+      var vs = document.querySelectorAll('video');
+      for (var i = 0; i < vs.length; i++) {
+        var v = vs[i];
+        if (v.__fbcOurs) continue;
+        // preload was set to none here in 1.2.6 and that is what took the player's own tools away:
+        // without metadata Facebook draws no time bar, no gear and no fullscreen button until the
+        // video is played (his report, 2026-12-22). The data is saved by not playing, not by
+        // refusing the first frame.
+        if (v.paused) continue;
+        try { v.pause(); window.__fbcAutoStop = (window.__fbcAutoStop || 0) + 1; } catch (x) {}
+      }
+    } catch (x) {}
+  }
+
+  // Page scale, done WITHOUT CSS zoom on <html>.
+  //
+  // Until 1.2.3 the scale was written as `document.documentElement.style.zoom`, and on his phone that
+  // made Facebook's own taps land on the wrong thing: the touch arrived (his report showed pointerup
+  // and click on the row) and Facebook did nothing, because a zoomed root makes the drawn position and
+  // the hit-test position disagree (Chromium issue 41461010). The page is scaled the way every mobile
+  // page is scaled instead: a wider layout viewport that Chromium itself fits to the screen. The touch
+  // point and the drawing then share one coordinate system, because the scaling is Chromium's own page
+  // scale, not a style we wrote.
+  var pzBase = 0, pzMeta = null;
   function pageZoom() {
     try {
-      var z = (C.pz || 100) / 100, de = document.documentElement;
-      // The zoom is the same on every page now. Until 1.12.2 it was cleared on a reel or a video page,
-      // which meant the whole page jumped from 75% to 100% the moment a video opened and back again
-      // when it closed - «زوم صفحة داخل الفيديو مش مظبوط». The player still fills the width: that is
-      // fitReels, which divides by the zoom when it writes, so it works at any zoom.
-      var want = (z >= 1) ? '' : String(z);
-      if (de.style.zoom !== want) de.style.zoom = want;
-      // The shell's room is a screen size written in page px, so it follows the zoom.
+      var k = (C.pz || 100) / 100, de = document.documentElement;
+      // A document that still carries the old value from an earlier build must not keep it.
+      if (de.style.zoom) de.style.zoom = '';
+      // The unscaled width of the screen in CSS px, read once, before our own viewport is applied.
+      if (!pzBase && innerWidth > 200) pzBase = Math.round(innerWidth);
+      if (pzBase) {
+        var want = (k >= 1)
+          ? 'width=device-width, initial-scale=1'
+          : 'width=' + Math.round(pzBase / k) + ', initial-scale=1';
+        var m = pzMeta && pzMeta.isConnected ? pzMeta : document.querySelector('meta[name="viewport"]');
+        if (!m) {
+          m = document.createElement('meta');
+          m.setAttribute('name', 'viewport');
+          (document.head || de).appendChild(m);
+        }
+        pzMeta = m;
+        // Written once and left alone: rewriting the viewport makes Chromium lay the page out again,
+        // and a page that is laid out again on every tick is a page that stutters.
+        if (m.getAttribute('content') !== want) m.setAttribute('content', want);
+      }
+      // The shell's room is a screen size written in page px; with no CSS zoom the two are equal.
       shellPad();
     } catch (x) {}
   }
@@ -1233,6 +1542,7 @@
     var t0 = (window.performance && performance.now) ? performance.now() : 0;
     tickN++;
     try { reelState(); pageZoom(); barTick(); playerSet(!!(bar && bar.__fbcOn)); } catch (x) {}
+    try { stopAutoplay(); } catch (x) {}
     try { reelHeight(); } catch (x) {}
     if ((onReelPath() || onVideoPage()) && (tickN % 2) === 0) { try { fitReels(); } catch (x) {} }
     if (C.fit) { try { capTick(); } catch (x) {} }
@@ -2615,10 +2925,34 @@
       var b = t.getBoundingClientRect();
       taps.push(e.type + ':' + t.tagName.toLowerCase() + ':' + role + ':' + lab + ':' + Math.round(b.width) + 'x' + Math.round(b.height) +
         '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + (e.defaultPrevented ? ':P' : ''));
+      // Tap audit (his 1.2.5 report): what the finger was actually on, what the nearest clickable
+      // row above it says, and where that row sits on the screen. Nothing here changes the page.
+      try {
+        var who = ((t.textContent || '').trim() || lab).slice(0, 30);
+        var rowEl = t, rowTxt = '';
+        for (var w2 = 0; w2 < 5 && rowEl && rowEl !== document.body; w2++, rowEl = rowEl.parentElement) {
+          var rl2 = rowEl.getAttribute && rowEl.getAttribute('role');
+          var tg2 = (rowEl.tagName || '').toUpperCase();
+          if (rl2 === 'button' || rl2 === 'link' || tg2 === 'A' || tg2 === 'BUTTON') {
+            rowTxt = ((rowEl.textContent || '').trim() || (rowEl.getAttribute('aria-label') || '')).slice(0, 30);
+            break;
+          }
+        }
+        var rr2 = t.getBoundingClientRect();
+        window.__fbcWho = who + ' | ' + (rowTxt || '-') + ' | y=' + Math.round(rr2.top) + '..' + Math.round(rr2.bottom);
+        // Where the page went in the next three seconds, if it went anywhere.
+        var fromUrl = location.pathname + location.search;
+        window.__fbcAfter = 'pending';
+        setTimeout(function () {
+          var nowUrl = location.pathname + location.search;
+          window.__fbcAfter = (nowUrl === fromUrl) ? 'same' : nowUrl.slice(0, 60);
+        }, 3000);
+      } catch (x) {}
       if (taps.length > 6) taps.shift();
     } catch (x) {}
   }
   document.addEventListener('click', noteTap, true);
+
   document.addEventListener('pointerup', noteTap, true);
   window.__fbcTaps = function () { return taps.join(' ; '); };
 
@@ -2667,7 +3001,33 @@
         return ' vids[fit=' + (bv.__fbcFit ? 1 : 0) + ' h=' + (bv.__fbcH ? 1 : 0) + ' pz=' + (C.pz || 100) + ']' +
           ' under=' + (u || '-') +
           ' play[paused=' + (bv.paused ? 1 : 0) + ' rs=' + (bv.readyState || 0) + ' ns=' + (bv.networkState || 0) +
-          ' err=' + (bv.error ? bv.error.code : 0) + ']';
+          ' err=' + (bv.error ? bv.error.code : 0) + ']' +
+          ' img[' + (function () {
+            // His report that a post's photo is cut on both sides (2026-12-22). This says which kind
+            // of cut it is: a photo drawn bigger than its box (object-fit: cover), or a box wider
+            // than the screen. Nothing is changed here.
+            try {
+              var best = null, ba = 0, ims = document.querySelectorAll('img,[role=img]');
+              for (var i = 0; i < ims.length; i++) {
+                var r = ims[i].getBoundingClientRect();
+                var a = Math.min(r.width, innerWidth) * Math.min(r.height, innerHeight);
+                if (a > ba) { ba = a; best = ims[i]; }
+              }
+              if (!best) return 'none';
+              var br = best.getBoundingClientRect();
+              var cs = getComputedStyle(best);
+              var par = best.parentElement ? best.parentElement.getBoundingClientRect() : null;
+              var nw = best.naturalWidth || 0, nh = best.naturalHeight || 0;
+              return 'nat=' + nw + 'x' + nh + ' box=' + Math.round(br.width) + 'x' + Math.round(br.height) +
+                ' par=' + (par ? Math.round(par.width) + 'x' + Math.round(par.height) : '-') +
+                ' of=' + (cs.objectFit || '-') + ' iw=' + Math.round(innerWidth);
+            } catch (x) { return 'err'; }
+          })() + ']' +
+          ' autoplay[stopped=' + (window.__fbcAutoStop || 0) + ']' +
+          ' who=[' + (window.__fbcWho || '-') + '] after=[' + (window.__fbcAfter || '-') + ']' +
+          ' vtap[took=' + (window.__fbcVT || 0) + ' play=' + (window.__fbcVP || 0) +
+          ' pause=' + (window.__fbcVS || 0) + ' skip=' + (window.__fbcVC || 0) +
+          ':' + (window.__fbcVX || '-') + ' last=[' + (window.__fbcVLast || '-') + ']]';
       })() +
       (rowSeen ? ' lbl=[' + rowSeen.replace(/,$/, '') + ']' : '') +
       ' harvest=' + (window.__fbcHStats ? (window.__fbcHStats.n + '/' + Math.round(window.__fbcHStats.bytes / 1024) + 'KB/' + Math.round(window.__fbcHStats.ms) + 'ms') : 'off');

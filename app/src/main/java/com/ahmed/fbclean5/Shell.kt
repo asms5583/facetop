@@ -12,10 +12,15 @@ import java.net.URLEncoder
  */
 object Shell {
     const val HOME = "home"
-    const val VIDEO = "video"
-    const val FRIENDS = "friends"
+    const val SEARCH = "search"
+    const val MESSAGES_ID = "messages"
     const val NOTIFY = "notify"
     const val MENU = "menu"
+
+    // The two tabs he removed on 2026-12-22. Their pages still work when he reaches them from a post
+    // or a link; they simply belong to no tab any more.
+    const val VIDEO = "video"
+    const val FRIENDS = "friends"
 
     /** A tab: its id, its label, and the page it opens. [MENU] opens the app's own menu, not a page. */
     data class Tab(val id: String, val label: String, val url: String?)
@@ -27,17 +32,18 @@ object Shell {
      * (see [Cfg.HOME]): /watch/ is the video page, /friends/ the friend list, /notifications the
      * alerts. They are the same destinations the official app's tabs open.
      */
-    val tabs: List<Tab> = listOf(
-        Tab(HOME, "الرئيسية", Cfg.HOME),
-        Tab(VIDEO, "الفيديوهات", "https://www.facebook.com/watch/"),
-        Tab(FRIENDS, "الأصدقاء", "https://www.facebook.com/friends/"),
-        Tab(NOTIFY, "الإشعارات", "https://www.facebook.com/notifications"),
-        Tab(MENU, "القائمة", null)
-    )
-
-    /** The top bar's two page buttons. The logo goes home and is not listed here. */
+    /** The pages the bar opens. Messages sits in the bar now that the top bar is gone. */
     const val MESSAGES = "https://www.facebook.com/messages/"
     const val NOTIFY_URL = "https://www.facebook.com/notifications"
+
+    val tabs: List<Tab> = listOf(
+        Tab(HOME, "Home", Cfg.HOME),
+        // Search is the app's own dialog, not a page: it has no address to load.
+        Tab(SEARCH, "Search", null),
+        Tab(MESSAGES_ID, "Messages", MESSAGES),
+        Tab(NOTIFY, "Alerts", NOTIFY_URL),
+        Tab(MENU, "Menu", null)
+    )
 
     /** The tab a page belongs to, or "" when it belongs to none (a post, a profile, a group). */
     fun activeFor(url: String?): String {
@@ -45,12 +51,10 @@ object Shell {
         if (url.isNullOrBlank()) return ""
         val p = pathOf(url)
         if (p == "" || p == "/") return HOME
-        if (p == "/watch" || p.startsWith("/watch/")) return VIDEO
-        if (p == "/videos" || p.startsWith("/videos/")) return VIDEO
-        if (p == "/reel" || p.startsWith("/reel/")) return VIDEO
-        if (p == "/reels" || p.startsWith("/reels/")) return VIDEO
-        if (p == "/friends" || p.startsWith("/friends/")) return FRIENDS
+        // Videos and Friends have no tab since 2026-12-22, so their pages light nothing: the pages
+        // themselves are untouched.
         if (p == "/notifications" || p.startsWith("/notifications/")) return NOTIFY
+        if (p == "/messages" || p.startsWith("/messages/")) return MESSAGES_ID
         return ""
     }
 

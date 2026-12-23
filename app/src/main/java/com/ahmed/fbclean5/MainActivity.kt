@@ -620,6 +620,18 @@ class MainActivity : Activity(), ShellView.Callbacks {
         // The user agent is built from the WebView's own version, so it follows the engine instead of
         // going stale. It costs nothing here: the WebView is created a few lines below anyway.
         Cfg.init(android.webkit.WebSettings.getDefaultUserAgent(this))
+        // Face Two starts at the page's own text size. A stored 159 (the size slider carried over
+        // from his older app) made every page huge; reset it once, and the slider still works.
+        if (!sp.getBoolean("textReset1", false)) {
+            sp.edit().putInt("text", 100).putBoolean("textReset1", true).apply()
+        }
+        // The page scale is one of three fixed levels now (his instruction, 2026-12-22). A value
+        // stored by an older build - his phone still held 93 - is not a level, so it is replaced by
+        // the first one instead of being handed to the page: that is why the report still showed
+        // pz=93 after the zoom itself had been rewritten.
+        if (PZ_LEVELS.indexOf(sp.getInt("pz", PZ_LEVELS[0])) < 0) {
+            sp.edit().putInt("pz", PZ_LEVELS[0]).putBoolean("pzReset1", true).apply()
+        }
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -643,17 +655,17 @@ class MainActivity : Activity(), ShellView.Callbacks {
             visibility = View.GONE
             setPadding(48, 48, 48, 48)
             addView(TextView(this@MainActivity).apply {
-                text = "الصفحة ما ظهرتش"
+                text = "The page did not load"
                 textSize = 17f
                 setTextColor(0xFF333333.toInt())
                 gravity = android.view.Gravity.CENTER
             })
             addView(Button(this@MainActivity).apply {
-                text = "إعادة المحاولة"
+                text = "Retry"
                 setOnClickListener { reloadPanelN++; atNav = snap(); web.reload() }
             })
             addView(Button(this@MainActivity).apply {
-                text = "الرئيسية"
+                text = "Home"
                 setOnClickListener { homeN++; atNav = snap(); web.loadUrl(Cfg.HOME) }
             })
         }
@@ -671,7 +683,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
         // «٣ نقط ثابتة على الجنب الشمال، في مكان واحد» (20 December): the button is always there, on
         // the left edge, level with the middle of the screen, and it never moves - not with the page,
         // not when Facebook's bars come and go. It is the app's own door and it stays put.
-        fab.visibility = View.VISIBLE
+        fab.visibility = View.GONE
         val lp = android.widget.FrameLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt(),
             android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL)
         // A fixed inset from the left edge, and nothing else: the button is not tied to what Facebook
@@ -687,16 +699,38 @@ class MainActivity : Activity(), ShellView.Callbacks {
         shellOn = sp.getBoolean("shell", true)
         val sh = ShellView(this, this)
         shell = sh
-        sh.setDark(sp.getBoolean("dark", false))
-        root.addView(sh.topBar, android.widget.FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, sh.topPx, android.view.Gravity.TOP))
+        // The app's own chrome is dark by default (his 2026-12-22 instruction); the switch is in
+        // Settings, and the page's own night mode is a separate setting.
+        sh.setDark(sp.getBoolean("darkui", true))
+        // The top bar is not added: it has no height and nothing in it any more (2026-12-22). The
+        // tab bar is the app's only chrome.
         root.addView(sh.bottomBar, android.widget.FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, sh.botPx, android.view.Gravity.BOTTOM))
         sh.setShown(shellOn)
         val startTab = Shell.activeFor(sp.getString("lastUrl", null))
         sh.setActive(startTab)
         shellTab = startTab.ifEmpty { "-" }
+        // The page gets the screen between the two bars, not the whole screen: with the page under
+        // them its first line sat behind the top bar and its last comment behind the tabs (his
+        // screenshot, 2026-12-22). The room is the app's job, so it holds whatever Facebook renders
+        // and whatever the page zoom is.
+        applyShellRoom()
         setContentView(root)
+        // The keyboard: while it is up the tab bar goes and the page takes its place, so a comment
+        // box at the bottom of the page is never half under the bar (his screenshot, 2026-12-22).
+        // Measured from the window itself, so it needs no extra library and behaves the same on
+        // every Android this app runs on: when the visible frame is much shorter than the window,
+        // something - the keyboard - is taking the rest.
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            val r = android.graphics.Rect()
+            root.getWindowVisibleDisplayFrame(r)
+            val hidden = root.rootView.height - r.bottom
+            val up = hidden > root.rootView.height / 6
+            if (up != imeShown) {
+                imeShown = up
+                applyShellRoom()
+            }
+        }
 
         CookieManager.getInstance().setAcceptCookie(true)
         launchId = Integer.toHexString((System.currentTimeMillis() and 0xFFFFF).toInt())
@@ -806,6 +840,10 @@ class MainActivity : Activity(), ShellView.Callbacks {
             displayZoomControls = false
             useWideViewPort = true
             textZoom = sp.getInt("text", 100)
+            // A feed video has to be able to start from our own call after we cancel the navigation
+            // its tap asked for; without this a play() the page did not ask for is refused and the
+            // element stays at paused=1 (his 1.1.4 report).
+            mediaPlaybackRequiresUserGesture = false
             // Pinned so a WebView or OS default change cannot quietly widen what the page can reach.
             // Downloads go through MediaStore content URIs, so nothing here needs file access.
             allowFileAccess = false
@@ -858,7 +896,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
                     // No picker at all on this device: answer the page, or its upload button is dead.
                     fileCb = null
                     cb.onReceiveValue(null)
-                    Toast.makeText(this@MainActivity, "مفيش تطبيق ملفات", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "No file app found", Toast.LENGTH_SHORT).show()
                     true
                 }
             }
@@ -1096,6 +1134,17 @@ class MainActivity : Activity(), ShellView.Callbacks {
                     val t = Shim.target(s)
                     if (t != null) { shimOpenN++; openExternal(t); return true }
                 }
+                // A tap on a video in the feed must not take him into the post's own page: Facebook
+                // turns that tap into a navigation, and cancelling it here is the one place where the
+                // cancel cannot be faked - it is the WebView's own hook, not a synthetic click.
+                // Tight on purpose: only when the last touch really landed on a video a moment ago,
+                // and only for the post, permalink, reel and watch addresses.
+                val w = web as? FbWebView
+                if (w != null && w.videoTapGuardActive() && isVideoTapTarget(request.url)) {
+                    videoTapN++
+                    w.playVisibleVideo()
+                    return true
+                }
                 val host = request.url.host ?: return openExternal(s)
                 if (allowedHosts.any { host == it || host.endsWith(".$it") }) return false
                 openExternal(s)
@@ -1195,6 +1244,25 @@ class MainActivity : Activity(), ShellView.Callbacks {
     private var tabN = 0
     private var shellTab = "-"
 
+    /** True while the soft keyboard is up: the tab bar is out of the page's way then. */
+    private var imeShown = false
+
+    /** Video taps whose navigation into the post/video page was cancelled. It goes in the report. */
+    private var videoTapN = 0
+
+    /**
+     * True for the addresses Facebook navigates to when a feed video is tapped: the post itself, a
+     * permalink, a reel, or the watch page with a video id. Nothing else is treated as a video tap.
+     */
+    private fun isVideoTapTarget(u: android.net.Uri): Boolean {
+        val p = (u.path ?: "").lowercase()
+        if (p.contains("/posts/") || p.contains("/permalink.php")) return true
+        if (p.startsWith("/reel/") || p.contains("/reels/")) return true
+        if (p.startsWith("/watch") && u.getQueryParameter("v") != null) return true
+        if (p.contains("/videos/")) return true
+        return false
+    }
+
     private var fabLp: android.widget.FrameLayout.LayoutParams? = null
     /** The menu that is open, so Back can close it instead of leaving the page. */
     private var menuDlg: AlertDialog? = null
@@ -1225,7 +1293,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
                     MenuAction.LINK_PROBE -> runLinkProbe()
                 }
             }
-        if (withExit) b.setNegativeButton("خروج من التطبيق") { _, _ -> finish() }
+        if (withExit) b.setNegativeButton("Exit app") { _, _ -> finish() }
         val d = b.create()
         d.setOnDismissListener { if (menuDlg === d) menuDlg = null }
         menuDlg = d
@@ -1315,7 +1383,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
                     return true
                 } catch (_: Exception) {}
             }
-            Toast.makeText(this, "مش قادر أفتح التطبيق ده", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Can't open this app", Toast.LENGTH_SHORT).show()
             return true
         }
     }
@@ -1351,14 +1419,17 @@ class MainActivity : Activity(), ShellView.Callbacks {
             .put("fit", sp.getBoolean("fit", true))
             .put("stranger", sp.getBoolean("stranger", true))
             .put("noreload", sp.getBoolean("noreload", true))
-            .put("pz", sp.getInt("pz", 100))
+            // A video in the feed does not start by itself any more; it starts when he taps it
+            // (his instruction, 2026-12-22). A setting, on by default, so he can have it back.
+            .put("noauto", sp.getBoolean("noauto", true))
+            .put("pz", pzLevel())
             .put("tz", sp.getInt("text", 100))
                         .put("words", words)
             // The shell's own room in the page: the page layer pads the document by these, in CSS px,
             // so the first post is not under the top bar and the last one is not under the tabs.
             .put("shell", sp.getBoolean("shell", true))
-            .put("shellTop", shell?.topCss ?: 56)
-            .put("shellBottom", shell?.botCss ?: 64)
+            .put("shellTop", 0)
+            .put("shellBottom", 0)
             .toString()
     }
 
@@ -1372,22 +1443,27 @@ class MainActivity : Activity(), ShellView.Callbacks {
             box.addView(c)
             return c
         }
-        val ads = cb("اخفي المنشورات الممولة", "ads", true)
-        val sugg = cb("اخفي الترشيحات (أشخاص/مجموعات/صفحات)", "sugg", true)
-        val stranger = cb("اخفي منشورات الغرب (زرار صداقة/متابعة/انضمام)", "stranger", true)
-        val reels = cb("اخفي الريلز", "reels", true)
-        val stories = cb("اخفي شريط القصص", "stories", true)
-        val bold = cb("خط عريض", "bold", true)
-        val dark = cb("وضع ليلي", "dark", false)
-        val fit = cb("مشغل الريلز على مقاس الشاشة", "fit", true)
-        val noreload = cb("احتفظ بمكاني: ما تحدّثش الفيد لما أرجع", "noreload", true)
+        val ads = cb("Hide sponsored posts", "ads", true)
+        val sugg = cb("Hide suggestions (people/groups/pages)", "sugg", true)
+        val stranger = cb("Hide strangers' posts (Follow / Add friend / Join buttons)", "stranger", true)
+        val reels = cb("Hide reels", "reels", true)
+        val stories = cb("Hide the stories bar", "stories", true)
+        val bold = cb("Bold text", "bold", true)
+        val dark = cb("Night mode", "dark", false)
+        val fit = cb("Fit the reels player to the screen", "fit", true)
+        val noreload = cb("Keep my place: don't refresh the feed when I come back", "noreload", true)
         // The auto refresh, as he chose it: one switch for both triggers - once a day, and once when
         // he comes back after a long absence. It is never a reload: it clicks Facebook's own "new
         // posts" control, so every post already loaded stays where it is and so does his place.
-        val auto = cb("تحديث تلقائي: مرة كل يوم + لما أرجع بعد غياب طويل", "auto", true)
+        val auto = cb("Auto refresh: once a day, and when I come back after a long absence", "auto", false)
         // The way out of the shell without a new build: off means the page is exactly as it was
         // before 1.14.0 - no top bar, no tabs, and the page's own top banner back in place.
-        val shellCb = cb("شكل التطبيق الرسمي (شريط فوق وتابس تحت)", "shell", true)
+        val shellCb = cb("Official app look (top bar + tabs)", "shell", true)
+        val darkUi = cb("Dark app menus and tabs", "darkui", true)
+        // Data saver (his 2026-12-22 instruction): a video in the feed does not start by itself and
+        // does not preload, so the megabytes are spent only when he taps one. Downloading and the
+        // player itself are not touched.
+        val noAuto = cb("Data saver: videos don't play until I tap them", "noauto", true)
 
         fun slider(title: String, min: Int, max: Int, cur: Int): SeekBar {
             val tv = TextView(this).apply { text = "$title: $cur%"; setPadding(0, 24, 0, 0) }
@@ -1400,12 +1476,25 @@ class MainActivity : Activity(), ShellView.Callbacks {
             box.addView(tv); box.addView(sb)
             return sb
         }
-        val pz = slider("تصغير الصفحة (100 = من غير تصغير)", 50, 100, sp.getInt("pz", 100))
-        val rtext = slider("حجم الخط في الريلز", 50, 300, sp.getInt("rtext", 100))
-        val text = slider("حجم الخط", 50, 300, sp.getInt("text", 100))
+        // Page scale: three levels only, and none of them far from 100 (his instruction, 2026-12-22).
+        // The text size is a separate setting and stays where he put it, so the page gets narrower
+        // without the words getting smaller.
+        val PZ = PZ_LEVELS
+        val pzIdx = PZ.indexOf(sp.getInt("pz", PZ[0])).let { if (it < 0) 0 else it }
+        val pzLabel = TextView(this).apply { text = "Page scale: ${PZ[pzIdx]}%"; setPadding(0, 24, 0, 0) }
+        val pz = SeekBar(this).apply { max = PZ.size - 1; progress = pzIdx }
+        pz.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { pzLabel.text = "Page scale: ${PZ[p]}%" }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        box.addView(pzLabel); box.addView(pz)
+        // "Text size in reels" is gone (his 2026-12-22 instruction): the reels open inside the feed,
+        // so one text size covers them - the general one below, untouched.
+        val text = slider("Text size", 50, 300, sp.getInt("text", 100))
 
         val words = EditText(this).apply {
-            hint = "كلمات تخفي أي منشور فيها (بينهم فاصلة)"
+            hint = "Words that hide any post containing them (comma separated)"
             setText(sp.getString("words", ""))
         }
         box.addView(words)
@@ -1414,8 +1503,19 @@ class MainActivity : Activity(), ShellView.Callbacks {
         // acts at the top of the feed, so the way to fetch a whole new feed on demand stays one tap
         // away, here as well as in the menu.
         var dlg: AlertDialog? = null
+        // Facebook's own settings, opened in the app: the switches this app cannot offer (language,
+        // who may message him, autoplay) live there, and he should not have to leave to change them.
+        val fbSettings = Button(this).apply {
+            setText("Facebook settings")
+            setOnClickListener {
+                dlg?.dismiss()
+                atNav = snap()
+                try { web.loadUrl("https://www.facebook.com/settings") } catch (_: Exception) {}
+            }
+        }
+        box.addView(fbSettings)
         val refreshNow = Button(this).apply {
-            setText("تحديث الفيد الآن")
+            setText("Refresh the feed now")
             setOnClickListener {
                 dlg?.dismiss()
                 reloadNowN++
@@ -1426,10 +1526,10 @@ class MainActivity : Activity(), ShellView.Callbacks {
         box.addView(refreshNow)
 
         dlg = AlertDialog.Builder(this)
-            .setTitle("الإعدادات")
+            .setTitle("Settings")
             .setView(ScrollView(this).apply { addView(box) })
-            .setNegativeButton("إلغاء", null)
-            .setPositiveButton("حفظ") { _, _ ->
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
                 sp.edit()
                     .putBoolean("ads", ads.isChecked).putBoolean("sugg", sugg.isChecked)
                     .putBoolean("reels", reels.isChecked).putBoolean("stranger", stranger.isChecked)
@@ -1438,7 +1538,9 @@ class MainActivity : Activity(), ShellView.Callbacks {
                     .putBoolean("noreload", noreload.isChecked)
                     .putBoolean("auto", auto.isChecked)
                     .putBoolean("shell", shellCb.isChecked)
-                    .putInt("pz", pz.progress + 50).putInt("text", text.progress + 50).putInt("rtext", rtext.progress + 50)
+                    .putBoolean("darkui", darkUi.isChecked)
+                    .putBoolean("noauto", noAuto.isChecked)
+                    .putInt("pz", PZ[pz.progress]).putInt("text", text.progress + 50)
                     .putString("words", words.text.toString())
                     .apply()
                 web.settings.textZoom = sp.getInt("text", 100)
@@ -1446,7 +1548,8 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 // the page layer is told in the config below whether to hide its own top banner.
                 shellOn = sp.getBoolean("shell", true)
                 shell?.setShown(shellOn)
-                shell?.setDark(sp.getBoolean("dark", false))
+                shell?.setDark(sp.getBoolean("darkui", true))
+                applyShellRoom()
                 // The layer carries the settings it started with, so it is replaced before the reload
                 // that applies them.
                 installPageScript(web)
@@ -1462,9 +1565,9 @@ class MainActivity : Activity(), ShellView.Callbacks {
 
     private fun askImage(url: String) {
         AlertDialog.Builder(this)
-            .setTitle("حفظ الصورة؟")
-            .setPositiveButton("حفظ") { _, _ -> startDownload("image", url, null) }
-            .setNegativeButton("إلغاء", null)
+            .setTitle("Save the photo?")
+            .setPositiveButton("Save") { _, _ -> startDownload("image", url, null) }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -1495,7 +1598,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
         // the reels Facebook preloaded ahead, while the one being watched was sniffed earlier.
         val vids = Sniffer.allVideos()
         if (vids.isEmpty()) {
-            Toast.makeText(this, "شغّل الفيديو ثواني الأول، وبعدين اضغط تاني", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Play the video for a few seconds first, then tap again", Toast.LENGTH_LONG).show()
             return
         }
         // Every sniffed stream is a candidate, not just the newest few: on a reel feed Facebook
@@ -1528,10 +1631,10 @@ class MainActivity : Activity(), ShellView.Callbacks {
         val withSound = vids.filter { it.progressive }
         if (withSound.isNotEmpty()) { showSniffed(withSound); return }
         AlertDialog.Builder(this)
-            .setTitle("مفيش حاجة تتنزّل")
-            .setMessage("لسه مفيش أي ملف فيديو اتلقى. سيب الفيديو شغال ثانيتين واضغط تاني، أو اضغط «تقرير» وابعته.")
-            .setPositiveButton("تقرير") { _, _ -> copyReport() }
-            .setNegativeButton("إلغاء", null)
+            .setTitle("Nothing to download")
+            .setMessage("No video file found yet. Let the video play for a couple of seconds and tap again, or tap Report and send it.")
+            .setPositiveButton("Report") { _, _ -> copyReport() }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -1552,23 +1655,23 @@ class MainActivity : Activity(), ShellView.Callbacks {
     private fun showPickList(cands: List<Pick.Cand>, onScreen: Double) {
         val rows = cands.sortedByDescending { it.seq }
         val labels = rows.map { c ->
-            val dur = if (c.dur > 0) fmtDur(c.dur) else "مدة غير معروفة"
+            val dur = if (c.dur > 0) fmtDur(c.dur) else "unknown length"
             val q = c.group.reps.filter { it.kind == "v" }.maxByOrNull { it.bw }?.label?.ifEmpty { null }
                 ?: c.group.reps.filter { it.kind == "p" }.maxByOrNull { it.bw }?.label
-                ?: "جودة غير معروفة"
-            val near = if (onScreen > 0 && c.dur > 0 && Math.abs(c.dur - onScreen) <= 1.0) "  ← اللي على الشاشة" else ""
+                ?: "unknown quality"
+            val near = if (onScreen > 0 && c.dur > 0 && Math.abs(c.dur - onScreen) <= 1.0) "  ← on screen" else ""
             "$dur · $q$near"
         }.toTypedArray()
-        val on = if (onScreen > 0) fmtDur(onScreen) else "غير معروفة"
+        val on = if (onScreen > 0) fmtDur(onScreen) else "unknown"
         AlertDialog.Builder(this)
-            .setTitle("اختار الفيديو")
-            .setMessage("مقدرتش أحدد الفيديو اللي على الشاشة (طوله $on). دي الملفات اللي اتلقيت في الصفحة، والأقرب للطول اللي على الشاشة متعلّم. اختار واحد وهينزل.")
+            .setTitle("Choose the video")
+            .setMessage("I couldn't tell which video is on screen (its length is $on). These are the files found on the page; the one closest to the on-screen length is marked. Pick one and it downloads.")
             .setItems(labels) { _, i ->
                 // Record that this was his choice, not a rule: pick[... manual=<seq>].
                 lastPick = lastPick + " manual=" + rows[i].seq
                 showGroup(rows[i].group, onScreen)
             }
-            .setNegativeButton("إلغاء", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -1577,11 +1680,11 @@ class MainActivity : Activity(), ShellView.Callbacks {
         try {
             web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(4) : 'nojs')") { r ->
                 if (r != null && r.contains("nojs")) {
-                    Toast.makeText(this, "الصفحة لسه ما اتحملتش", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "The page hasn't loaded yet", Toast.LENGTH_SHORT).show()
                 }
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "مش هينفع أجمع دلوقتي", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Can't collect right now", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1591,15 +1694,15 @@ class MainActivity : Activity(), ShellView.Callbacks {
         if (o.has("error")) {
             val e = o.optString("error", "")
             val msg = when (e) {
-                "multi" -> "انت على صفحة فيها " + o.optInt("tops", 0) + " بوست. افتح البوست نفسه الأول، وبعدين اجمع التعليقات."
-                else -> "مش لاقي بوست مفتوح. افتح البوست نفسه الأول، وبعدين اجمع التعليقات."
+                "multi" -> "You are on a page with " + o.optInt("tops", 0) + " posts. Open the post itself first, then collect its comments."
+                else -> "No open post found. Open the post itself first, then collect its comments."
             }
             Log.event(this, "collect-refused id=" + launchId + " why=" + e)
             lastCollect = "refused:" + e
             AlertDialog.Builder(this)
-                .setTitle("مش هجمع")
+                .setTitle("Not collecting")
                 .setMessage(msg)
-                .setPositiveButton("تمام", null)
+                .setPositiveButton("OK", null)
                 .show()
             return
         }
@@ -1615,40 +1718,40 @@ class MainActivity : Activity(), ShellView.Callbacks {
             // What the page actually looks like where a comment should be: tag and attributes only,
             // never the text. That is what the next build targets instead of another guess.
             val diag = o.optJSONArray("diag") ?: org.json.JSONArray()
-            val sb = StringBuilder("مفيش تعليقات اتقريت على الصفحة دي.\n\n")
-            sb.append("الطريقة: ").append(scope).append(" — ").append(counts).append("\n\n")
+            val sb = StringBuilder("No comments were read on this page.\n\n")
+            sb.append("Method: ").append(scope).append(" — ").append(counts).append("\n\n")
             if (diag.length() > 0) {
-                sb.append("شكل الصفحة عند التعليقات:\n")
+                sb.append("Page shape at the comments:\n")
                 for (i in 0 until diag.length()) sb.append("• ").append(diag.optString(i)).append("\n")
                 Log.event(this, "collect-diag " + diag.toString().take(600))
             }
-            sb.append("\nابعت «نسخ التقرير» وأنا أظبطه على الشكل ده.")
+            sb.append("\nSend Copy report and I will fit the collector to this shape.")
             AlertDialog.Builder(this)
-                .setTitle("مفيش تعليقات")
+                .setTitle("No comments")
                 .setMessage(sb.toString())
-                .setPositiveButton("نسخ التقرير") { _, _ -> copyReport() }
-                .setNegativeButton("إغلاق", null)
+                .setPositiveButton("Copy report") { _, _ -> copyReport() }
+                .setNegativeButton("Close", null)
                 .show()
             return
         }
         val sb = StringBuilder()
-        sb.append("تعليقات: ").append(n).append("  [").append(how).append("]")
-        if (clicks > 0) sb.append(" (وسّعت التعليقات ").append(clicks).append(" مرة)")
-        sb.append("\nأسعار: ").append(prices.length()).append("\n\n")
+        sb.append("Comments: ").append(n).append("  [").append(how).append("]")
+        if (clicks > 0) sb.append(" (expanded the comments ").append(clicks).append(" times)")
+        sb.append("\nPrices: ").append(prices.length()).append("\n\n")
         for (i in 0 until Math.min(prices.length(), 12)) {
             val p = prices.optJSONObject(i) ?: continue
-            sb.append("• ").append(p.optString("v")).append(" جنيه")
+            sb.append("• ").append(p.optString("v")).append(" EGP")
             val u = p.optString("u"); if (u.isNotEmpty()) sb.append(" / ").append(u)
             val r = p.optString("r"); if (r.isNotEmpty()) sb.append(" — ").append(r)
             val a = p.optString("a"); if (a.isNotEmpty()) sb.append(" — ").append(a)
             sb.append("\n")
         }
-        if (prices.length() > 12) sb.append("…و").append(prices.length() - 12).append(" سعر كمان في التصدير\n")
+        if (prices.length() > 12) sb.append("…and ").append(prices.length() - 12).append(" more prices in the export\n")
         AlertDialog.Builder(this)
-            .setTitle("تعليقات البوست")
+            .setTitle("Post comments")
             .setMessage(sb.toString())
-            .setPositiveButton("تصدير CSV") { _, _ -> exportCollect(o) }
-            .setNegativeButton("إغلاق", null)
+            .setPositiveButton("Export CSV") { _, _ -> exportCollect(o) }
+            .setNegativeButton("Close", null)
             .show()
     }
 
@@ -1663,7 +1766,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
      * on the spot with no retry.
      */
     private fun startBatchCollect() {
-        if (batchState.isNotEmpty()) { Toast.makeText(this, "فيه جمع شغال بالفعل", Toast.LENGTH_SHORT).show(); return }
+        if (batchState.isNotEmpty()) { Toast.makeText(this, "A collection is already running", Toast.LENGTH_SHORT).show(); return }
         // The page is the only one that knows where it really is: web.url is the last committed URL and
         // he reported it coming back as the bare home page. Read location.href from the WebView itself,
         // and only then show the dialog.
@@ -1680,43 +1783,43 @@ class MainActivity : Activity(), ShellView.Callbacks {
     /** What he is on, in three words: a long URL in a dialog is unreadable and pushes the buttons off. */
     private fun shortTarget(url: String?): String {
         val u = (url ?: "").trim()
-        if (u.isEmpty()) return "الصفحة اللي انت عليها"
+        if (u.isEmpty()) return "the page you are on"
         val path = try { java.net.URI(u).path ?: "" } catch (e: Exception) { "" }
         val segs = path.split('/').filter { it.isNotEmpty() }
         val owner = segs.firstOrNull() ?: ""
         return when {
-            CollectJob.isPostUrl(u) -> if (owner.isEmpty() || owner == "permalink.php") "بوست" else "بوست على " + owner
-            segs.firstOrNull() == "groups" -> "جروب"
-            owner.isEmpty() -> "الصفحة اللي انت عليها"
-            else -> "صفحة " + owner
+            CollectJob.isPostUrl(u) -> if (owner.isEmpty() || owner == "permalink.php") "post" else "post on " + owner
+            segs.firstOrNull() == "groups" -> "group"
+            owner.isEmpty() -> "the page you are on"
+            else -> "page " + owner
         }
     }
 
     private fun batchAsk(here: String) {
         val input = EditText(this).apply {
-            hint = "لينك الصفحة أو الجروب أو البوست"
+            hint = "Page, group or post link"
             setText(CollectJob.usableUrl(here) ?: here)
             setTextColor(0xFF000000.toInt())
         }
         AlertDialog.Builder(this)
-            .setTitle("اجمع التعليقات")
-            .setMessage("هسكرول بالراحة وأقرا التعليقات - قراءة بس، مفيش نشر ولا تفاعل.\n" +
-                "اللي انت عليه: " + shortTarget(here) + "\n" +
-                "لو فيسبوك طلب تحقق هقف فورًا.")
+            .setTitle("Collect comments")
+            .setMessage("I will scroll slowly and read the comments - reading only, no posting or reacting.\n" +
+                "You are on: " + shortTarget(here) + "\n" +
+                "If Facebook asks for a check I stop at once.")
             .setView(android.widget.FrameLayout(this).apply { addView(input) })
-            .setPositiveButton("ابدأ") { _, _ ->
+            .setPositiveButton("Start") { _, _ ->
                 val url = CollectJob.usableUrl(input.text?.toString())
                 if (url == null) {
                     AlertDialog.Builder(this)
-                        .setTitle("افتح الصفحة الأول")
+                        .setTitle("Open the page first")
                         .setMessage(CollectJob.summary(0, 0, "home"))
-                        .setPositiveButton("تمام", null)
+                        .setPositiveButton("OK", null)
                         .show()
                     return@setPositiveButton
                 }
                 batchStart(url)
             }
-            .setNegativeButton("إلغاء", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -1750,10 +1853,10 @@ class MainActivity : Activity(), ShellView.Callbacks {
             val now = (r ?: "").trim('"')
             runOnUiThread {
                 if (sameUrl(now, url)) {
-                    batchSay("بسكرول في الصفحة اللي انت عليها…")
+                    batchSay("Scrolling the page you are on…")
                     startScrollHere()
                 } else {
-                    batchSay("بفتح الصفحة…")
+                    batchSay("Opening the page…")
                     atNav = snap()
                     web.loadUrl(url)
                 }
@@ -1813,12 +1916,12 @@ class MainActivity : Activity(), ShellView.Callbacks {
                         " ready=" + ready + " maxLen=" + maxLen + " startLen=" + batchStartLen +
                         " articles=" + o.optInt("articles", 0) + " reply=" + o.optInt("reply", 0) +
                         " body=" + o.optInt("bodyLen", 0))
-                    if (!ready) batchSay("الصفحة لسه فاضية - بجرّب أقراها زي ما هي…")
+                    if (!ready) batchSay("The page is still empty - trying to read it as it is…")
                     beginScroll()
                     return@runOnUiThread
                 }
-                batchSay("مستني الصفحة تتحمّل… (" + ((attempt + 1) * CollectJob.WAIT_STEP_MS / 1000) +
-                    " ثانية · أطول نص " + maxLen + " حرف)")
+                batchSay("Waiting for the page to load… (" + ((attempt + 1) * CollectJob.WAIT_STEP_MS / 1000) +
+                    " s · longest text " + maxLen + " characters)")
                 web.postDelayed({ waitForPage(attempt + 1) }, CollectJob.WAIT_STEP_MS)
             }
         }
@@ -1842,17 +1945,17 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 batchKind = kind
                 batchWhy = why
                 val label = when (kind) {
-                    "group" -> if (name.isEmpty()) "جروب" else "جروب: " + name
-                    "post" -> "بوست"
-                    "feed" -> "الفيد الرئيسي"
-                    "listing" -> "صفحة"
-                    else -> "صفحة"
+                    "group" -> if (name.isEmpty()) "group" else "group: " + name
+                    "post" -> "post"
+                    "feed" -> "the main feed"
+                    "listing" -> "page"
+                    else -> "page"
                 }
                 if (kind == "group") batchWhere = label
                 // The dialog says what the page looked like and why, so a run that reads the wrong thing
                 // can be told apart from one that is simply slow.
                 batchSay(label + " (" + (if (why.isEmpty()) kind else why) + ")" +
-                    if (kind == "group") " — بختار تبويب النقاش…" else " — بسكرول…")
+                    if (kind == "group") " - choosing the discussion tab…" else " - scrolling…")
                 if (kind == "group") {
                     web.evaluateJavascript("(window.__fbcGroupTab ? window.__fbcGroupTab() : 'none')") { _ ->
                         runOnUiThread {
@@ -1892,39 +1995,39 @@ class MainActivity : Activity(), ShellView.Callbacks {
      */
     private fun reportLines(): String {
         val sb = StringBuilder()
-        sb.append("\n\nالبوست اللي اتقري: ")
-        sb.append(if (batchPostUrl.isEmpty() || !CollectJob.isPostUrl(batchPostUrl)) "بوست على الشاشة (بدون لينك)" else batchPostUrl)
-        if (batchTotal > 0) sb.append("\nقرأت ").append(batchRows.size).append(" من ").append(batchTotal)
-        else if (batchRows.isNotEmpty()) sb.append("\nقرأت ").append(batchRows.size)
-        sb.append("\nالاستراتيجيات: ").append(if (batchCounts.isEmpty()) "-" else batchCounts)
+        sb.append("\n\nPost read: ")
+        sb.append(if (batchPostUrl.isEmpty() || !CollectJob.isPostUrl(batchPostUrl)) "post on screen (no link)" else batchPostUrl)
+        if (batchTotal > 0) sb.append("\nRead ").append(batchRows.size).append(" of ").append(batchTotal)
+        else if (batchRows.isNotEmpty()) sb.append("\nRead ").append(batchRows.size)
+        sb.append("\nStrategies: ").append(if (batchCounts.isEmpty()) "-" else batchCounts)
         sb.append("\n").append(pathLine())
         return sb.toString()
     }
 
     /** Which path ran, why, and what it found - the line that makes the next failure self-explaining. */
     private fun pathLine(): String =
-        "المسار: " + (if (batchKind.isEmpty()) "?" else batchKind) +
+        "Route: " + (if (batchKind.isEmpty()) "?" else batchKind) +
             " (" + (if (batchWhy.isEmpty()) "-" else batchWhy) + ")" +
-            " · لينكات بوستات: " + batchLinks +
+            " · post links: " + batchLinks +
             (if (batchFallback) " · fallback:on-screen" else "") +
-            " · استنيت " + (batchWaitMs / 1000) + " ث" +
-            " · نص وقت البدء: " + (if (batchStartLen < 0) "?" else batchStartLen.toString()) + " حرف"
+            " · waited " + (batchWaitMs / 1000) + " s" +
+            " · text at start: " + (if (batchStartLen < 0) "?" else batchStartLen.toString()) + " characters"
 
     private fun showBatchDialog() {
         try { batchDlg?.dismiss() } catch (_: Exception) {}
-        // The body scrolls and the button stays put: a long message used to push "وقف" off the screen.
+        // The body scrolls and the button stays put: a long message used to push "Stop" off the screen.
         val tv = TextView(this).apply {
             setPadding(48, 32, 48, 32)
             textSize = 17f
             setTextColor(0xFF000000.toInt())
-            text = "بفتح الصفحة…"
+            text = "Opening the page…"
         }
         val sv = ScrollView(this).apply { addView(tv) }
         batchMsgView = tv
         batchDlg = AlertDialog.Builder(this)
-            .setTitle("بجمع التعليقات")
+            .setTitle("Collecting comments")
             .setView(sv)
-            .setNegativeButton("وقف") { _, _ -> batchStop("him") }
+            .setNegativeButton("Stop") { _, _ -> batchStop("him") }
             .setCancelable(false)
             .create()
         batchDlg?.show()
@@ -1944,7 +2047,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
         when (batchState) {
             "listing" -> {
                 if (!Cfg.isFacebook(url)) { batchStop("left"); return }
-                batchSay("بفتح الصفحة… وبعدين أسكرول بالراحة")
+                batchSay("Opening the page… then scrolling slowly")
                 startScrollHere()
             }
             "post" -> {
@@ -1975,7 +2078,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
 
     private fun collectNow() {
         if (batchState != "post") return
-        batchSay("بقرا التعليقات…")
+        batchSay("Reading the comments…")
         armBatchWatch()
         web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(0) : 'nojs')", null)
     }
@@ -1993,12 +2096,12 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 // answered «ملقتش بوستات» over a thread full of comments.
                 if (batchKind == "post") {
                     batchState = "post"
-                    batchSay("بقرا تعليقات البوست…")
+                    batchSay("Reading the post's comments…")
                     armBatchWatch()
                     web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(0) : 'nojs')", null)
                     return
                 }
-                batchSay("بلقط البوستات…")
+                batchSay("Picking up posts…")
                 web.evaluateJavascript("(window.__fbcPostLinks ? JSON.stringify(window.__fbcPostLinks(" + batchMax + ")) : '[]')") { r ->
                     runOnUiThread {
                         val arr = try {
@@ -2018,7 +2121,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
                             web.evaluateJavascript("(window.__fbcLinkProbe ? JSON.stringify(window.__fbcLinkProbe()) : '')") { p ->
                                 runOnUiThread {
                                     if (batchState.isEmpty()) return@runOnUiThread
-                                    batchProbe = "فحص اللينكات: " + (p ?: "").trim('"').replace("\\\"", "")
+                                    batchProbe = "Link probe: " + (p ?: "").trim('"').replace("\\\"", "")
                                     batchStop("openpost")
                                 }
                             }
@@ -2036,7 +2139,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 if (batchState == "post") { collectNow(); return }
                 if (batchKind == "post") {
                     batchState = "post"
-                    batchSay("خلص الوقت - بقرا اللي اتحمّل…")
+                    batchSay("Out of time - reading what has loaded…")
                     armBatchWatch()
                     web.evaluateJavascript("(window.__fbcCollect ? window.__fbcCollect(0) : 'nojs')", null)
                 } else {
@@ -2051,10 +2154,10 @@ class MainActivity : Activity(), ShellView.Callbacks {
             // working group run look broken.
             CollectJob.Next.STEP -> batchSay(
                 when {
-                    batchState != "listing" -> "بيحمّل تعليقات… (" + n + " تعليق ظاهر · سكرول: " + why + ")"
-                    batchKind == "post" -> "بسكرول في التعليقات (" + batchWhy + ")… (" + n + " تعليق ظاهر · " + why + ")"
-                    else -> "بسكرول في " + (if (batchWhere.isEmpty()) "الصفحة" else batchWhere) +
-                        " (" + batchWhy + ")… (" + n + " بوست ظاهر · " + why + ")"
+                    batchState != "listing" -> "Loading comments… (" + n + " comments visible · scroll: " + why + ")"
+                    batchKind == "post" -> "Scrolling the comments (" + batchWhy + ")… (" + n + " comments visible · " + why + ")"
+                    else -> "Scrolling " + (if (batchWhere.isEmpty()) "the page" else batchWhere) +
+                        " (" + batchWhy + ")… (" + n + " posts visible · " + why + ")"
                 }
             )
             CollectJob.Next.IGNORE -> {}
@@ -2072,7 +2175,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
         val wait = CollectJob.pauseMs(Math.random())
         batchState = "wait"
         disarmBatchWatch()
-        batchSay("مستني " + Math.round(wait / 1000.0) + " ثانية قبل البوست الجاي (" + (batchPosts + 1) + " من " + batchMax + ")")
+        batchSay("Waiting " + Math.round(wait / 1000.0) + " s before the next post (" + (batchPosts + 1) + " of " + batchMax + ")")
         web.postDelayed({
             if (batchState == "wait") batchOpenPost(next)
         }, wait)
@@ -2081,7 +2184,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
     private fun batchOpenPost(url: String) {
         batchState = "post"
         batchPostUrl = url
-        batchSay("بفتح بوست " + (batchPosts + 1) + " من " + batchMax + "…")
+        batchSay("Opening post " + (batchPosts + 1) + " of " + batchMax + "…")
         atNav = snap()
         armBatchWatch()
         web.loadUrl(url)
@@ -2101,9 +2204,9 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 // The link column says what it points at: a post permalink, or the page the post was
                 // read on. It used to write a page address under a post header.
                 val src = when {
-                    CollectJob.isPostUrl(url) -> "بوست"
-                    batchKind == "post" -> "صفحة (بوست على الشاشة)"
-                    else -> "صفحة"
+                    CollectJob.isPostUrl(url) -> "post"
+                    batchKind == "post" -> "page (post on screen)"
+                    else -> "page"
                 }
                 batchRows.add(RawComment(url, c.optString("a", ""), c.optString("w", ""), text, src,
                     c.optBoolean("r", false)))
@@ -2116,19 +2219,19 @@ class MainActivity : Activity(), ShellView.Callbacks {
         batchCounts = o?.optString("counts", "") ?: ""
         val probe = o?.optJSONObject("probe")
         if (probe != null && added == 0) {
-            batchProbe = "شكل الصفحة: " + probe.optInt("articles", 0) + " article (" +
-                probe.optInt("nested", 0) + " جوه بعض) · بلوكات رد: " + probe.optInt("blocks", 0) +
-                " · أعمق تداخل: " + probe.optInt("depth", 0) +
-                " · فيها label: " + probe.optInt("labels", 0) +
-                " · فيها أرقام: " + probe.optInt("digits", 0) +
-                " · شكل رقم تليفون: " + probe.optInt("phone", 0) +
-                " · أطول بلوك: " + probe.optInt("len", 0) + " حرف" +
-                " · أطول article: " + probe.optInt("artLen", 0) + " حرف" +
+            batchProbe = "Page shape: " + probe.optInt("articles", 0) + " article (" +
+                probe.optInt("nested", 0) + " nested) · reply blocks: " + probe.optInt("blocks", 0) +
+                " · deepest nesting: " + probe.optInt("depth", 0) +
+                " · with label: " + probe.optInt("labels", 0) +
+                " · with digits: " + probe.optInt("digits", 0) +
+                " · phone-shaped: " + probe.optInt("phone", 0) +
+                " · longest block: " + probe.optInt("len", 0) + " characters" +
+                " · longest article: " + probe.optInt("artLen", 0) + " characters" +
                 " · scope: " + (o?.optString("scope", "") ?: "") + " " + probe.optString("scopeTag", "") +
-                " (" + probe.optInt("scopeLen", 0) + " حرف)" +
-                " · كلمة رد: " + probe.optInt("replyWords", 0) + " [" + probe.optString("replyTags", "") + "]" +
-                " · حروف كل article: " + probe.optString("artLens", "") +
-                " · عدّاد البوست: " + probe.optInt("total", 0) +
+                " (" + probe.optInt("scopeLen", 0) + " characters)" +
+                " · reply word: " + probe.optInt("replyWords", 0) + " [" + probe.optString("replyTags", "") + "]" +
+                " · article lengths: " + probe.optString("artLens", "") +
+                " · post counter: " + probe.optInt("total", 0) +
                 (if (probe.optString("roles", "").isEmpty()) "" else " · " + probe.optString("roles", ""))
         }
         batchPosts++
@@ -2157,19 +2260,19 @@ class MainActivity : Activity(), ShellView.Callbacks {
             " rows=" + batchRows.size + " kind=" + batchKind + " whyKind=" + batchWhy + " links=" + batchLinks)
         if (why == "challenge") {
             AlertDialog.Builder(this)
-                .setTitle("وقفت")
-                .setMessage("فيسبوك طلب تحقق أو حذّر. وقفت فورًا ومش هحاول تاني.\n\nاللي اتجمع قبل كده: " +
-                    batchRows.size + " تعليق من " + batchPosts + " بوست.")
-                .setPositiveButton("تصدير اللي اتجمع") { _, _ -> exportRaw() }
-                .setNegativeButton("إغلاق", null)
+                .setTitle("Stopped")
+                .setMessage("Facebook asked for a check or warned. I stopped at once and will not try again.\n\nCollected before that: " +
+                    batchRows.size + " comments from " + batchPosts + " posts.")
+                .setPositiveButton("Export what was collected") { _, _ -> exportRaw() }
+                .setNegativeButton("Close", null)
                 .show()
             return
         }
         if (why == "openpost") {
             AlertDialog.Builder(this)
-                .setTitle("افتح البوست نفسه")
+                .setTitle("Open the post itself")
                 .setMessage(CollectJob.summary(0, 0, why) + "\n\n" + batchProbe)
-                .setPositiveButton("تمام", null)
+                .setPositiveButton("OK", null)
                 .show()
             return
         }
@@ -2191,13 +2294,13 @@ class MainActivity : Activity(), ShellView.Callbacks {
             reportLines().replace("\n", " "))
         if (batchRows.isEmpty()) {
             AlertDialog.Builder(this)
-                .setTitle("مفيش تعليقات")
+                .setTitle("No comments")
                 .setMessage(CollectJob.summary(batchPosts, 0,
                     if (batchTimeCapped) "timecap" else if (batchKind == "post") "nocomments" else "noposts",
                     batchWhere, batchTotal) +
                     (if (batchProbe.isEmpty()) "" else "\n" + batchProbe) +
-                    "\n(التفاصيل الكاملة في سجل التطبيق)")
-                .setPositiveButton("إغلاق", null)
+                    "\n(full details are in the app log)")
+                .setPositiveButton("Close", null)
                 .show()
             return
         }
@@ -2208,7 +2311,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
     private fun countsLine(): String {
         val replies = batchRows.count { it.reply }
         val comments = batchRows.size - replies
-        return "الملف فيه $comments تعليق و $replies رد (الإجمالي " + batchRows.size + ")."
+        return "The file has $comments comments and $replies replies (total " + batchRows.size + ")."
     }
 
     /** The raw export: every comment as it was read, no filtering of any kind. */
@@ -2223,17 +2326,17 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             AlertDialog.Builder(this)
-                .setTitle("خلصت")
+                .setTitle("Done")
                 .setMessage(CollectJob.summary(batchPosts, batchRows.size, batchStopped, batchWhere, batchTotal) +
                     "\n" + countsLine() +
-                    (if (batchTotal > 0) "\nقرأت " + batchRows.size + " من " + batchTotal else "") +
-                    (if (batchFallback) "\nجمعت من البوست اللي على الشاشة — للأدق، افتح البوست نفسه وشغّل الجامع من جواه" else "") +
-                    "\n(التفاصيل الكاملة في سجل التطبيق)")
-                .setPositiveButton("ابعت الملف") { _, _ -> startActivity(Intent.createChooser(i, "ابعت ملف التعليقات")) }
-                .setNegativeButton("إغلاق", null)
+                    (if (batchTotal > 0) "\nRead " + batchRows.size + " of " + batchTotal else "") +
+                    (if (batchFallback) "\nCollected from the post on screen - for the exact set, open the post itself and run the collector from there" else "") +
+                    "\n(full details are in the app log)")
+                .setPositiveButton("Send the file") { _, _ -> startActivity(Intent.createChooser(i, "Send the comments file")) }
+                .setNegativeButton("Close", null)
                 .show()
         } catch (e: Exception) {
-            Toast.makeText(this, "مش هينفع أصدّر الملف", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Can't export the file", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2243,7 +2346,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
             val f = java.io.File(cacheDir, "facetop-comments.csv")
             val prices = o.optJSONArray("prices") ?: org.json.JSONArray()
             f.outputStream().bufferedWriter(Charsets.UTF_8).use { w ->
-                w.write("السعر,الوحدة,المنطقة,صاحب التعليق,التعليق\n")
+                w.write("Price,Unit,Area,Commenter,Comment\n")
                 for (i in 0 until prices.length()) {
                     val p = prices.optJSONObject(i) ?: continue
                     w.write(csv(p.optString("v")) + "," + csv(p.optString("u")) + "," + csv(p.optString("r")) +
@@ -2256,9 +2359,9 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(i, "ابعت ملف التعليقات"))
+            startActivity(Intent.createChooser(i, "Send the comments file"))
         } catch (e: Exception) {
-            Toast.makeText(this, "مش هينفع أصدّر الملف", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Can't export the file", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2284,13 +2387,13 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 runOnUiThread { showProbe(text) }
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "مش هينفع أشغّل التشخيص دلوقتي", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Can't run the diagnostics now", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun showProbe(json: String) {
         val pretty = if (json == "{\"error\":\"no-probe\"}") {
-            "الدالة __fbcLinkProbe مش موجودة في النسخة دي."
+            "The function __fbcLinkProbe is not in this build."
         } else {
             json.replace(",\"", ",\n\"").replace("{\"", "{\n\"")
         }
@@ -2304,18 +2407,18 @@ class MainActivity : Activity(), ShellView.Callbacks {
         }
         val sv = ScrollView(this).apply { addView(tv) }
         val dlg = AlertDialog.Builder(this)
-            .setTitle("تشخيص الجمع")
+            .setTitle("Collection diagnostics")
             .setView(sv)
-            .setPositiveButton("نسخ") { _, _ ->
+            .setPositiveButton("Copy") { _, _ ->
                 try {
                     val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("facetop", pretty))
-                    Toast.makeText(this, "اتنسخ", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
-                    Toast.makeText(this, "مش هينفع أنسخ", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Can't copy", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("إغلاق", null)
+            .setNegativeButton("Close", null)
             .create()
         dlg.show()
         try {
@@ -2329,19 +2432,19 @@ class MainActivity : Activity(), ShellView.Callbacks {
         try {
             val f = Log.file(this)
             if (!f.exists() || f.length() == 0L) {
-                Toast.makeText(this, "مفيش سجل لسه", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "No log yet", Toast.LENGTH_SHORT).show()
                 return
             }
             val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".log", f)
             val i = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "FaceTop log")
+                putExtra(Intent.EXTRA_SUBJECT, "Face Two log")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(i, "مشاركة السجل"))
+            startActivity(Intent.createChooser(i, "Share the log"))
         } catch (e: Exception) {
-            Toast.makeText(this, "مش هينفع أشارك السجل", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Can't share the log", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2365,7 +2468,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
             "atResume:$resumeSurf now:att=${if (web.isAttachedToWindow) 1 else 0} vis=${web.visibility} " +
             "layer=${web.layerType} focus=${if (web.hasWindowFocus()) 1 else 0} " +
             "shown=${if (web.isShown) 1 else 0} winVis=${window.decorView.visibility}] "
-        val base = "FaceTop report ${info.versionName} (vc${info.longVersionCode}): $resumeBit back=$returnMode " +
+        val base = "Face Two report ${info.versionName} (vc${info.longVersionCode}): $resumeBit back=$returnMode " +
             "life[create=$createN rend=$rendN bg=$bgN fsGone=$fullscreenLossN load=$loadN fin=$finN commit=$commitN docs=$docSeenN docAge=${docAge}ms " +
             "reloads[m$reloadMenuN,p$reloadPanelN,r$reloadResumeN,s$reloadSettingsN,n$reloadNowN] auto=$autoRefreshN home=$homeN " +
             "panel=$panelAtResume dialog=$dialogN/$dialogKind] " +
@@ -2373,7 +2476,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
-            "tap[swallow=" + ((web as? FbWebView)?.swallowed ?: 0) + "] shell[" + (if (shellOn) "on" else "off") + " tab=$shellTab taps=$tabN] fab[$fabWhy] restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
+            "tap[swallow=" + ((web as? FbWebView)?.swallowed ?: 0) + " vnav=" + videoTapN + "] shell[" + (if (shellOn) "on" else "off") + " tab=$shellTab taps=$tabN] fab[off] restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
             "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify}] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
@@ -2389,7 +2492,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
             val r = base + " textzoomNow=${web.settings.textZoom} page[" + (res ?: "").trim('"') + "]"
             val cm = getSystemService(android.content.ClipboardManager::class.java)
             cm.setPrimaryClip(android.content.ClipData.newPlainText("r", r))
-            Toast.makeText(this, "اتنسخ: $r", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Copied: $r", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -2414,23 +2517,23 @@ class MainActivity : Activity(), ShellView.Callbacks {
             // and on this reel the skipped streams were AV1, not VP9 - his phone decodes VP9 fine, and
             // the dialog sent him looking for the wrong problem.
             val fam = skipped.map { it.codec.substringBefore('.').ifEmpty { "?" } }.distinct().take(3).joinToString("/")
-            val why = if (opts.isEmpty()) "الفيديو متاح بصيغة مش بيدعمها التطبيق ($fam، ${skipped.size} جودة)"
-            else "مفيش صوت بصيغة AAC في القايمة"
+            val why = if (opts.isEmpty()) "The video is only offered in a format the app can't use ($fam, ${skipped.size} qualities)"
+            else "No AAC audio in the list"
             lastDlWhy = "codec=" + (fam.ifEmpty { "?" }) + " skipped=" + skipped.size +
                 " audio=" + (if (audio == null) "none" else "aac") + " groups=" + Manifests.groupsFor(
                     Manifests.pathOf(g.reps.firstOrNull()?.url ?: "")).size
             AlertDialog.Builder(this)
-                .setTitle("مش هينفع التنزيل")
-                .setMessage("$why. مش هنزّل حاجة ناقصة. اضغط «تقرير» وابعته.")
-                .setPositiveButton("تقرير") { _, _ -> copyReport() }
-                .setNegativeButton("إلغاء", null)
+                .setTitle("Can't download")
+                .setMessage("$why. I won't download a broken file. Tap Report and send it.")
+                .setPositiveButton("Report") { _, _ -> copyReport() }
+                .setNegativeButton("Cancel", null)
                 .show()
             return
         }
         val labels = opts.map { r ->
             val q = r.label.ifEmpty { "?" }
             val c = r.codec.substringBefore('.').ifEmpty { "?" }
-            if (r.kind == "p") "$q – فيديو+صوت" else "$q – $c – ${r.bw / 1000} kbps"
+            if (r.kind == "p") "$q - video+audio" else "$q – $c – ${r.bw / 1000} kbps"
         } + compressLabel()
 
         fun download(r: Manifests.Rep, mode: String) {
@@ -2443,13 +2546,13 @@ class MainActivity : Activity(), ShellView.Callbacks {
 
         val lowest = Quality.lowestMatched(opts, audio, g.dur, onScreen)
         val dialog = AlertDialog.Builder(this)
-            .setTitle("اختار الجودة")
+            .setTitle("Choose the quality")
             .setItems(labels.toTypedArray()) { _, i ->
                 if (i == opts.size) { compressNext = !compressNext; showGroup(g, onScreen); return@setItems }
                 download(opts[i], "manual")
             }
-            .setNegativeButton("إلغاء", null)
-        if (lowest != null) dialog.setPositiveButton("نزّل الأقل (${Quality.height(lowest)}p)") { _, _ ->
+            .setNegativeButton("Cancel", null)
+        if (lowest != null) dialog.setPositiveButton("Download the lowest (${Quality.height(lowest)}p)") { _, _ ->
             download(lowest, "lowest")
         }
         dialog.show()
@@ -2458,42 +2561,42 @@ class MainActivity : Activity(), ShellView.Callbacks {
     private fun showSniffed(vids: List<Sniffer.Item>) {
         val now = System.currentTimeMillis()
         val labels = vids.map {
-            val q = if (it.height > 0) "${it.height}p" else "جودة غير معروفة"
-            val kind = if (it.progressive) "فيديو+صوت" else "فيديو بدون صوت"
-            "$q • $kind • من ${(now - it.time) / 1000} ث"
+            val q = if (it.height > 0) "${it.height}p" else "unknown quality"
+            val kind = if (it.progressive) "video+audio" else "video without audio"
+            "$q • $kind • ${(now - it.time) / 1000} s ago"
         } + compressLabel()
 
         AlertDialog.Builder(this)
-            .setTitle("اختار الجودة (المتاح من التشغيل)")
+            .setTitle("Choose the quality (what the playback offered)")
             .setItems(labels.toTypedArray()) { _, i ->
                 if (i == vids.size) { compressNext = !compressNext; showSniffed(vids); return@setItems }
                 val v = vids[i]
                 val a: Sniffer.Item? = null
                 if (!v.progressive && a == null) {
-                    Toast.makeText(this, "مفيش صوت اتلقط، هيتحفظ الفيديو بدون صوت", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "No audio was captured; the video will be saved without sound", Toast.LENGTH_LONG).show()
                 }
                 startDownload("video", v.url, a?.url)
             }
-            .setNeutralButton("مسح القائمة") { _, _ -> Sniffer.clear() }
-            .setNegativeButton("إلغاء", null)
+            .setNeutralButton("Clear the list") { _, _ -> Sniffer.clear() }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
     /** The last row of every quality list: compress this one download. On unless he unticks it. */
     private fun compressLabel() = if (compressNext)
-        "☑ اضغط الملف بعد التنزيل (أصغر)" else "☐ اضغط الملف بعد التنزيل (أصغر)"
+        "☑ Compress the file after download (smaller)" else "☐ Compress the file after download (smaller)"
 
     private fun startDownload(kind: String, v: String, a: String?, vc: String = "") {
         // One download at a time, refused here so the running one is never disturbed.
         if (DownloadService.isBusy()) {
-            Toast.makeText(this, "في تنزيل شغال، استنى يخلص", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "A download is running, wait for it to finish", Toast.LENGTH_SHORT).show()
             return
         }
         val i = Intent(this, DownloadService::class.java)
             .putExtra("kind", kind).putExtra("v", v).putExtra("a", a).putExtra("vc", vc)
             .putExtra("cmp", compressNext && kind == "video")
         startForegroundService(i)
-        Toast.makeText(this, "بدأ التنزيل، تابعه من الإشعارات", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Download started, follow it in the notifications", Toast.LENGTH_SHORT).show()
     }
 
     /** Grab what is on screen as the app leaves, for the curtain on the way back. */
@@ -2599,6 +2702,18 @@ class MainActivity : Activity(), ShellView.Callbacks {
         // refresh" case. resumeTimers() is the explicit call for that and costs nothing when they are
         // already running.
         try { web.resumeTimers() } catch (_: Exception) {}
+        // Back from another app: if the phone has a network, the page is told so. Facebook's socket
+        // was dropped while the app was in the background - not by us, the page is never paused
+        // (see onPause) - and its own monitor answers that with "You are currently offline". The
+        // page is nudged to retry, and that one banner is hidden, only while a network really is up.
+        if (onlineNow()) {
+            try { web.evaluateJavascript("window.__fbcOnline&&window.__fbcOnline()", null) } catch (_: Exception) {}
+            try {
+                web.postDelayed({
+                    try { if (onlineNow()) web.evaluateJavascript("window.__fbcOnline&&window.__fbcOnline()", null) } catch (_: Exception) {}
+                }, 1200L)
+            } catch (_: Exception) {}
+        }
         if (u != null) return
         atResume = snap()
         resumeHost = hostOf(web.url)
@@ -2654,6 +2769,30 @@ class MainActivity : Activity(), ShellView.Callbacks {
         }
     }
 
+    /** True when the system reports a usable network right now. False on any doubt. */
+    /**
+     * The page-scale levels. 100 is the default and it means the layout is exactly as wide as the
+     * screen - which is what he asked for on 2026-12-22 («ظبط العرض»): no factor that makes the
+     * page's inner width differ from the screen. The two smaller levels are there for whoever wants
+     * a narrower page.
+     */
+    private val PZ_LEVELS = intArrayOf(100, 95, 90)
+
+    /** The stored page scale, always one of the three levels. */
+    private fun pzLevel(): Int {
+        val v = sp.getInt("pz", PZ_LEVELS[0])
+        return if (PZ_LEVELS.indexOf(v) >= 0) v else PZ_LEVELS[0]
+    }
+
+    private fun onlineNow(): Boolean {
+        return try {
+            val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val n = cm.activeNetwork ?: return false
+            val c = cm.getNetworkCapabilities(n) ?: return false
+            c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Throwable) { false }
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         trimN++
@@ -2669,8 +2808,16 @@ class MainActivity : Activity(), ShellView.Callbacks {
         bgN++
         pauseHost = hostOf(web.url)
         Log.event(this, "pause id=" + launchId + " url=" + (web.url ?: "?"))
-        // WebView.onPause is best effort and does not pause JavaScript.
-        try { web.onPause() } catch (_: Exception) {}
+        // The page is NOT paused here. WebView.onPause() stops this view's JavaScript timers, and
+        // Facebook's own connection monitor reads that silence as a dropped connection: come back
+        // from WhatsApp and the first thing he saw was the white "Your internet connection was
+        // restored" banner over the comments (2026-12-22). Keeping the page running in the
+        // background is what he asked for - the page, its socket and its place are all still there
+        // on return, so nothing has to be restored and nothing has to reload. Only a real exit
+        // pauses the view.
+        if (isFinishing) {
+            try { web.onPause() } catch (_: Exception) {}
+        }
         // How long he was away, so the report says whether the screen was rebuilt or the process died.
         sp.edit().putLong("bgAt", System.currentTimeMillis()).apply()
         CookieManager.getInstance().flush()
@@ -2707,12 +2854,25 @@ class MainActivity : Activity(), ShellView.Callbacks {
             if (Back.armed(lastBack, now)) { lastBack = 0L; finish() }
             else {
                 lastBack = now
-                Toast.makeText(this, "اضغط رجوع تاني للخروج من التطبيق", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Press back again to exit the app", Toast.LENGTH_SHORT).show()
             }
             return
         }
         if (plan.steps < 0 && web.canGoBackOrForward(plan.steps)) web.goBackOrForward(plan.steps)
         else { homeN++; atNav = snap(); web.loadUrl(Cfg.HOME) }
+    }
+
+    /** Give the page the screen between the two bars, or the whole screen when the shell is off. */
+    private fun applyShellRoom() {
+        val sh = shell
+        val lp = frame.layoutParams as? android.widget.FrameLayout.LayoutParams ?: return
+        // While the keyboard is up the tab bar is hidden and the page takes its height: the box he
+        // is typing in is then above the keyboard with nothing over it.
+        val on = shellOn && sh != null
+        sh?.bottomBar?.visibility = if (on && !imeShown) View.VISIBLE else View.GONE
+        lp.topMargin = if (on) sh!!.topPx else 0
+        lp.bottomMargin = if (on && !imeShown) sh!!.botPx else 0
+        frame.layoutParams = lp
     }
 
     // ---------- the app's own shell ----------
@@ -2723,6 +2883,8 @@ class MainActivity : Activity(), ShellView.Callbacks {
      */
     override fun onShellTab(id: String) {
         if (id == Shell.MENU) { showMenu(false); return }
+        // Search is not a page: the bar's Search tab opens the app's own search dialog.
+        if (id == Shell.SEARCH) { shellTab = id; shell?.setActive(id); onShellSearch(); return }
         val tab = Shell.tabs.firstOrNull { it.id == id } ?: return
         val url = tab.url ?: return
         // A tap on the tab he is already on must not reload the page: that is the forced refresh he
@@ -2755,13 +2917,13 @@ class MainActivity : Activity(), ShellView.Callbacks {
      * working on it. An empty box loads nothing.
      */
     override fun onShellSearch() {
-        val box = EditText(this).apply { hint = "ابحث في فيسبوك"; textSize = 16f; setSingleLine() }
+        val box = EditText(this).apply { hint = "Search Facebook"; textSize = 16f; setSingleLine() }
         val pad = (16 * resources.displayMetrics.density).toInt()
         box.setPadding(pad, pad, pad, pad)
         AlertDialog.Builder(this)
-            .setTitle("بحث")
+            .setTitle("Search")
             .setView(box)
-            .setPositiveButton("بحث") { _, _ ->
+            .setPositiveButton("Search") { _, _ ->
                 val q = box.text.toString()
                 if (Shell.canSearch(q)) {
                     tabN++
@@ -2769,7 +2931,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
                     try { web.loadUrl(Shell.searchUrl(q)) } catch (_: Exception) {}
                 }
             }
-            .setNegativeButton("إلغاء", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 }

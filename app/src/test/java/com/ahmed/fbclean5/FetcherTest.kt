@@ -268,7 +268,7 @@ class FetcherTest {
             Fetcher.fetch("https://example.com/x.mp4", target(), "x", 0, 100, { _, _ -> })
             fail("a non-cdn host must be refused")
         } catch (e: Exception) {
-            assertTrue(e.message!!.contains("مسموح"))
+            assertTrue(e.message!!.contains("blocked"))
         }
     }
 
@@ -288,7 +288,7 @@ class FetcherTest {
             Fetcher.fetch(url(), target(), "x", 0, 100, { _, _ -> }, allow = { it == "127.0.0.1" })
             fail("a redirect off the allowed host must not be followed")
         } catch (e: Exception) {
-            assertTrue(e.message!!, e.message!!.contains("مسموح"))
+            assertTrue(e.message!!, e.message!!.contains("blocked"))
         }
         assertEquals("the second host must never be contacted", 1, server.requests.get())
     }
@@ -310,7 +310,7 @@ class FetcherTest {
             Fetcher.fetch(url(), target(), "x", 0, 100, { _, _ -> }, allow = { true })
             fail("a loop must end")
         } catch (e: Exception) {
-            assertTrue(e.message!!, e.message!!.contains("تحويلات"))
+            assertTrue(e.message!!, e.message!!.contains("redirects"))
         }
     }
 
@@ -359,7 +359,7 @@ class FetcherTest {
             run()
             fail("must refuse")
         } catch (e: Fetcher.Refused) {
-            assertTrue(e.message!!, e.message!!.contains("المساحة"))
+            assertTrue(e.message!!, e.message!!.contains("space"))
         }
         assertEquals("a refusal is not retried", 1, server.requests.get())
         assertTrue(!target().exists() || target().length() == 0L)

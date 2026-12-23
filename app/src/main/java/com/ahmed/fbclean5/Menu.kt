@@ -9,7 +9,7 @@ enum class MenuAction { PICK_VIDEO, SETTINGS, RELOAD, REPORT, SHARE_LOG, COLLECT
  * a reload, the report, the log and the comment collector are the app's six doors, and the index-to-action mapping is unit-tested.
  */
 object Menu {
-    val labels = arrayOf("تنزيل فيديو", "الإعدادات", "تحديث الصفحة", "نسخ التقرير", "مشاركة السجل", "اجمع تعليقات البوست", "اجمع تعليقات صفحة (سكرول تلقائي)", "تشخيص الجمع")
+    val labels = arrayOf("Download video", "Settings", "Reload", "Copy report", "Share log", "Collect post comments", "Collect page comments (auto-scroll)", "Collect diagnostics")
 
     fun actionFor(index: Int): MenuAction = when (index) {
         0 -> MenuAction.PICK_VIDEO

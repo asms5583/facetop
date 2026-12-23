@@ -42,7 +42,7 @@ object Transcoder {
                 if (vi < 0 && m.startsWith("video/")) vi = i
                 if (ai < 0 && m == "audio/mp4a-latm") ai = i
             }
-            if (vi < 0) throw Fail("مفيش صورة")
+            if (vi < 0) throw Fail("no picture")
             val vf = vEx.getTrackFormat(vi)
             val af = if (ai >= 0) aEx.getTrackFormat(ai) else null
             vEx.selectTrack(vi)
@@ -86,7 +86,7 @@ object Transcoder {
                     val o = enc.dequeueOutputBuffer(info, 0)
                     if (o == MediaCodec.INFO_TRY_AGAIN_LATER) break
                     if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        if (muxStarted) throw Fail("الترميز غيّر الشكل")
+                        if (muxStarted) throw Fail("the encoder changed the format")
                         vTrack = mux.addTrack(enc.outputFormat)
                         if (af != null) aTrack = mux.addTrack(af)
                         mux.start(); muxStarted = true
@@ -97,7 +97,7 @@ object Transcoder {
                     val buf = enc.getOutputBuffer(o)!!
                     if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
                     if (info.size > 0) {
-                        if (!muxStarted) throw Fail("المُرمّز بدأ بدون شكل")
+                        if (!muxStarted) throw Fail("the encoder started without a format")
                         buf.position(info.offset); buf.limit(info.offset + info.size)
                         mux.writeSampleData(vTrack, buf, info)
                         if (durUs > 0) {
@@ -134,12 +134,12 @@ object Transcoder {
                         e = enc.dequeueInputBuffer(5000)
                         if (e < 0) {
                             drain()
-                            if (System.currentTimeMillis() - lastMove > STALL_MS) throw Fail("الترميز وقف")
+                            if (System.currentTimeMillis() - lastMove > STALL_MS) throw Fail("the encoder stalled")
                         }
                     }
                     if (info.size > 0 && !eos || (info.size > 0 && eos)) {
-                        val si = dec.getOutputImage(d) ?: throw Fail("الصورة المفكوكة مش متاحة")
-                        val di = enc.getInputImage(e) ?: throw Fail("مدخل المُرمّز مش متاح")
+                        val si = dec.getOutputImage(d) ?: throw Fail("the decoded picture is not available")
+                        val di = enc.getInputImage(e) ?: throw Fail("the encoder input is not available")
                         try { copyImage(si, di, w, h) } finally { si.close() }
                         enc.queueInputBuffer(e, 0, w * h * 3 / 2, pts, if (eos) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
                     } else {
@@ -150,7 +150,7 @@ object Transcoder {
                 }
                 if (drain()) moved = true
                 if (moved) lastMove = System.currentTimeMillis()
-                else if (System.currentTimeMillis() - lastMove > STALL_MS) throw Fail("الترميز وقف")
+                else if (System.currentTimeMillis() - lastMove > STALL_MS) throw Fail("the encoder stalled")
             }
 
             // The sound is copied sample for sample.
@@ -193,7 +193,7 @@ object Transcoder {
             }
             if (list.findEncoderForFormat(f) != null) return m
         }
-        throw Fail("مفيش مُرمّز مناسب")
+        throw Fail("no suitable encoder")
     }
 
     /** Copy the picture plane by plane, honouring each side's strides and the source's crop. */

@@ -44,11 +44,11 @@ object Compress {
         origHadAudio: Boolean, newHasVideo: Boolean, newHasAudio: Boolean,
         firstFrameOk: Boolean,
     ): Verdict {
-        if (!newHasVideo) return Verdict(false, "الملف المضغوط مفيهوش صورة")
-        if (origHadAudio && !newHasAudio) return Verdict(false, "الملف المضغوط مفيهوش صوت")
-        if (origDurUs > 0 && Math.abs(newDurUs - origDurUs) > 1_000_000L) return Verdict(false, "طول الملف المضغوط مختلف")
-        if (!firstFrameOk) return Verdict(false, "أول لقطة في الملف المضغوط ما اتفتحتش")
-        if (!worth(origBytes, newBytes)) return Verdict(false, "الضغط ما استاهلش", notWorth = true)
+        if (!newHasVideo) return Verdict(false, "the compressed file has no picture")
+        if (origHadAudio && !newHasAudio) return Verdict(false, "the compressed file has no sound")
+        if (origDurUs > 0 && Math.abs(newDurUs - origDurUs) > 1_000_000L) return Verdict(false, "the compressed file is a different length")
+        if (!firstFrameOk) return Verdict(false, "the first frame of the compressed file did not open")
+        if (!worth(origBytes, newBytes)) return Verdict(false, "compression was not worth it", notWorth = true)
         return Verdict(true, "")
     }
 
@@ -57,10 +57,10 @@ object Compress {
     fun mb(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / 1048576.0)
 
     fun savedText(orig: Long, now: Long) =
-        "اتضغط: ${mb(orig)} ← ${mb(now)} ميجا (وفّرت ${mb(orig - now)})"
+        "compressed: ${mb(orig)} -> ${mb(now)} MB (saved ${mb(orig - now)})"
 
     fun notWorthText(orig: Long, now: Long) =
-        "الضغط ما استاهلش (الأصلي ${mb(orig)} ميجا، المضغوط ${mb(now)})، فالنسخة الأصلية اتسابت"
+        "compression was not worth it (original ${mb(orig)} MB, compressed ${mb(now)}), so the original was kept"
 
-    fun failedText(why: String) = "الضغط ما نفعش ($why)، والنسخة الأصلية سليمة"
+    fun failedText(why: String) = "compression did not work ($why), and the original is intact"
 }

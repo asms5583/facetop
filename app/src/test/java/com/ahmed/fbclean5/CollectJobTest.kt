@@ -89,14 +89,14 @@ class CollectJobTest {
             RawComment("https://facebook.com/posts/1", "", "", "متاح؟")
         ))
         val lines = csv.trim().split("\n")
-        assertTrue(lines[0].contains("لينك البوست"))
-        assertTrue(lines[0].contains("صاحب التعليق"))
+        assertTrue(lines[0].contains("Post link"))
+        assertTrue(lines[0].contains("Commenter"))
         assertEquals(3, lines.size)
         assertTrue(lines[1].startsWith("\"https://facebook.com/posts/1\""))
         // The last column now says what the link points at; the text is still the row's own.
         assertTrue(lines[1].contains("\"سعر 120\""))
-        assertTrue(lines[1].contains("\"بوست\""))
-        assertTrue(lines[1].endsWith("\"تعليق\""))
+        assertTrue(lines[1].contains("\"post\""))
+        assertTrue(lines[1].endsWith("\"comment\""))
         // An author the page did not show stays empty, not invented.
         assertTrue(lines[2].contains("\"\",\"\",\"متاح؟\""))
     }
@@ -131,8 +131,8 @@ class CollectJobTest {
     @Test fun theClosedGroupMessageIsNotTheNoPostsMessage() {
         val priv = CollectJob.summary(0, 0, "private")
         val none = CollectJob.summary(0, 0, "noposts")
-        assertTrue(priv.contains("مقفول"))
-        assertTrue(none.contains("ملقتش"))
+        assertTrue(priv.contains("closed"))
+        assertTrue(none.contains("No posts"))
         assertFalse(priv == none)
     }
 
@@ -143,8 +143,8 @@ class CollectJobTest {
 
     @Test fun aPostWithNoCommentsSaysSoInsteadOfNoPosts() {
         val s = CollectJob.summary(1, 0, "nocomments")
-        assertTrue(s.contains("مفيش تعليقات"))
-        assertFalse(s.contains("بوستات"))
+        assertTrue(s.contains("No comments"))
+        assertFalse(s.contains("posts to open"))
     }
 
     @Test fun thePostCounterIsReadFromTheScrollLine() {
@@ -180,8 +180,8 @@ class CollectJobTest {
 
     @Test fun aConsentWallHasItsOwnMessage() {
         val s = CollectJob.summary(0, 0, "consent")
-        assertTrue(s.contains("موافقة"))
-        assertFalse(s.contains("ملقتش"))
+        assertTrue(s.contains("consent"))
+        assertFalse(s.contains("No posts"))
     }
 
     @Test fun theWaitHasACeiling() {
@@ -193,12 +193,12 @@ class CollectJobTest {
 
     @Test fun theCsvSaysWhatTheLinkColumnPointsAt() {
         val csv = CollectJob.csv(listOf(
-            RawComment("https://facebook.com/page", "أحمد", "2 س", "سعر 120", "صفحة")
+            RawComment("https://facebook.com/page", "أحمد", "2 س", "سعر 120", "page")
         ))
         val lines = csv.trim().split("\n")
-        assertTrue(lines[0].contains("المصدر"))
-        assertTrue(lines[1].contains("\"صفحة\""))
-        assertTrue(lines[1].endsWith("\"تعليق\""))
+        assertTrue(lines[0].contains("Source"))
+        assertTrue(lines[1].contains("\"page\""))
+        assertTrue(lines[1].endsWith("\"comment\""))
     }
 
     @Test fun aPostUrlIsNotAPageUrl() {
@@ -212,17 +212,17 @@ class CollectJobTest {
 
     @Test fun aReplyIsNotACommentInTheCsv() {
         val csv = CollectJob.csv(listOf(
-            RawComment("https://facebook.com/p/1", "أحمد", "2 س", "سعر 120", "بوست", false),
-            RawComment("https://facebook.com/p/1", "سامي", "1 س", "متاح", "بوست", true)
+            RawComment("https://facebook.com/p/1", "أحمد", "2 س", "سعر 120", "post", false),
+            RawComment("https://facebook.com/p/1", "سامي", "1 س", "متاح", "post", true)
         ))
         val lines = csv.trim().split("\n")
-        assertTrue(lines[0].contains("النوع"))
-        assertTrue(lines[1].endsWith("\"تعليق\""))
-        assertTrue(lines[2].endsWith("\"رد\""))
+        assertTrue(lines[0].contains("Kind"))
+        assertTrue(lines[1].endsWith("\"comment\""))
+        assertTrue(lines[2].endsWith("\"reply\""))
     }
 
     @Test
     fun `no permalinks tells him to open the post`() {
-        assertTrue(CollectJob.summary(0, 0, "openpost").contains("افتح البوست"))
+        assertTrue(CollectJob.summary(0, 0, "openpost").contains("Open the post"))
     }
 }

@@ -13,7 +13,7 @@ object Open {
     fun canPlay(mime: String?): Boolean = mime != null && mime.startsWith("video/")
 
     /** The word on that action. */
-    fun playLabel(): String = "تشغيل"
+    fun playLabel(): String = "Play"
 
     /** True when there is something to open at all. */
     fun canOpen(uri: String?): Boolean = uri != null && uri.isNotEmpty()
