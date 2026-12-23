@@ -1,4 +1,5 @@
-// Harness for the position-memory block of clean.js: real timers, a fake DOM.
+// Harness for the position-memory block of clean.js: a virtual clock, a fake DOM.
+// The waits add up to about 105 s of page time; on real timers any shorter gate killed the run.
 const fs = require('fs');
 const src = fs.readFileSync(process.env.CLEAN_JS || (__dirname + '/../app/src/main/assets/clean.js'), 'utf8');
 const start = src.indexOf('  // ---------- which post is on screen');
@@ -57,7 +58,27 @@ function makeWorld() {
   return world;
 }
 
-function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+// Virtual clock: the block's timers and Date.now() run on it, and wait() advances it.
+let now = 1000000, seq = 0;
+const timers = new Map();
+function addTimer(f, ms, every, args) { timers.set(++seq, { f, at: now + Math.max(1, ms || 0), every, args }); return seq; }
+globalThis.setTimeout = (f, ms, ...a) => addTimer(f, ms, 0, a);
+globalThis.setInterval = (f, ms, ...a) => addTimer(f, ms, Math.max(1, ms || 0), a);
+globalThis.clearTimeout = globalThis.clearInterval = (id) => { timers.delete(id); };
+Date.now = () => now;
+async function wait(ms) {
+  const end = now + ms;
+  for (;;) {
+    let id = 0, t = null;
+    for (const [k, v] of timers) if (v.at <= end && (!t || v.at < t.at)) { id = k; t = v; }
+    if (!t) break;
+    now = t.at;
+    if (t.every) t.at += t.every; else timers.delete(id);
+    t.f(...t.args);
+    await null;
+  }
+  now = end;
+}
 const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok, detail });
