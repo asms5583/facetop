@@ -36,16 +36,15 @@ function check(name, ok, detail) {
   check('shell off: nothing written', w.style.writes === 0, 'writes=' + w.style.writes);
 }
 
-// 2. Shell on: the page's own top banner goes, and only that rule is added.
+// 2. Shell on: two rules and nothing else. Facebook's own banner is deliberately left alone since
+// 1.2.4: hiding it shifted the page and a tap landed on the row below.
 {
   const w = world({ shell: true });
   const css = w.api.shellCss();
-  check('shell on: the banner rule is added', css.indexOf('div[role="banner"]') === 0, css);
-  check('shell on: the banner is hidden, not moved', css.indexOf('display:none') > 0, css);
-  // 1.14.1: the page is also told to fit the screen width - Facebook's desktop layout is wider than
-  // the phone, and its text came out cut on both sides. Two rules in all, and nothing else.
-  check('shell on: the page is asked to fit the width', css.indexOf('min-width:0') > w.api.hide.length, css);
-  check('shell on: nothing else is added', css.indexOf(w.api.hide) === 0 && css.split('}').length === 4, css);
+  check('shell on: the banner is left alone', w.api.hide === '' && css.indexOf('role="banner"') < 0, css);
+  check('shell on: the page is asked to fit the width', css.indexOf('body{min-width:0!important}') === 0, css);
+  check('shell on: the compose button is hidden by its name', css.indexOf('aria-label*="New message" i]') > 0 && css.indexOf('display:none') > 0, css);
+  check('shell on: nothing else is added', css.split('}').length === 3, css);
 }
 
 // 3. The default heights, at the page's own zoom.
