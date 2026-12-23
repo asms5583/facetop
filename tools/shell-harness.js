@@ -9,7 +9,7 @@ const end = src.indexOf('  // His zoom complaint, in his words');
 if (start < 0 || end < 0 || end < start) throw new Error('shell block markers not found');
 const block = src.slice(start, end);
 
-function world(cfg) {
+function world(cfg, path) {
   const style = {
     _p: {}, writes: 0, _z: '',
     setProperty(k, v) { this._p[k] = v; this.writes++; },
@@ -17,9 +17,10 @@ function world(cfg) {
     set zoom(v) { this._z = v; },
   };
   const document = { documentElement: { style } };
-  const fn = new Function('window', 'document', 'C', block +
-    '\n;return {shellCss: shellCss, shellPad: shellPad, hide: SHELL_HIDE_BANNER};');
-  return { api: fn({}, document, cfg), style };
+  const location = { pathname: path == null ? '/' : path };
+  const fn = new Function('window', 'document', 'C', 'location', block +
+    '\n;return {shellCss: shellCss, shellPad: shellPad, hide: SHELL_HIDE_BANNER, settings: settingsRoute};');
+  return { api: fn({}, document, cfg, location), style };
 }
 
 const results = [];
@@ -45,6 +46,26 @@ function check(name, ok, detail) {
   check('shell on: the page is asked to fit the width', css.indexOf('body{min-width:0!important}') === 0, css);
   check('shell on: the compose button is hidden by its name', css.indexOf('aria-label*="New message" i]') > 0 && css.indexOf('display:none') > 0, css);
   check('shell on: nothing else is added', css.split('}').length === 3, css);
+}
+
+// 2b. Facebook's own settings page: the fit rule is left out there, and the compose rule stays.
+// The fit rule drops Facebook's minimum width; on a phone that squeezes the settings dialog's two
+// columns onto each other, and the section's pane ends up over the rows - his 1.2.4 report shows the
+// click landing on the pane (a 352x618 div) instead of the row's span, and the row never opened.
+{
+  const w = world({ shell: true }, '/settings/');
+  const css = w.api.shellCss();
+  check('settings route: the page keeps the width Facebook gives it', css.indexOf('min-width') < 0, css);
+  check('settings route: the compose button is still hidden', css.indexOf('aria-label*="New message" i]') > 0, css);
+  check('settings route: nothing else is added', css.split('}').length === 2, css);
+  const sec = world({ shell: true }, '/settings/media');
+  check('a settings section is the same page', sec.api.shellCss().indexOf('min-width') < 0, sec.api.shellCss());
+  const off = world({ shell: true }, '/');
+  check('every other page still gets the fit rule',
+    off.api.shellCss().indexOf('body{min-width:0!important}') === 0, off.api.shellCss());
+  const near = world({ shell: true }, '/settingsomething');
+  check('a page that only starts with the word is not a settings page', near.api.settings() === false,
+    String(near.api.settings()));
 }
 
 // 3. The default heights, at the page's own zoom.

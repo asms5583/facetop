@@ -1,5 +1,45 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.2.9 + these fixes (vc34, not built yet) — the settings rows, and the zoom that did nothing
+
+His 2026-12-23 report, on 1.2.9: Facebook's own settings rows (the Media row) do not open while the
+shell is on, and a post's photo comes out cut. Both are the page layer, and both have a number behind
+them.
+
+- **The page scale never applied.** 1.2.4 moved the scale out of `document.documentElement.style.zoom`
+  and into a viewport meta, and that was the right idea - but the meta was created at document start,
+  where there is no `<head>`, and it was appended to `<html>`. A viewport meta counts only inside the
+  head, so the three levels did nothing at all. His 1.2.6 report on the feed says it plainly: `pz=95`
+  with `inner=360`, where a 379 px layout would have reported 379. The meta now goes into the head and
+  is moved there on the first `readystatechange`, so it lands before the page is laid out; the width
+  is written without `initial-scale` (`width=379`), because an explicit `initial-scale=1` keeps the
+  scale at 1 and the wider layout then runs off the screen instead of fitting it. The base width is
+  the screen's own, read from `screen.width / devicePixelRatio` when the document is already scaled or
+  when `innerWidth` is the WebView's 980 px default, so no pass can walk the layout wider and wider.
+  Pinned by `tools/page-zoom-harness.js` (20 checks).
+- **Facebook's settings rows: the app was squeezing the dialog.** The app adds no element and no
+  handler to that page - his 1.2.4 report proves it (`tap[swallow=0 vnav=0]`, and both `pointerup` and
+  `click` recorded on the row's own `span`, neither prevented). What it does add is the fit rule
+  (`body{min-width:0}`), which drops Facebook's own minimum width; on a phone that squeezes the
+  settings dialog's two columns into the screen width until the section's pane sits over the rows. The
+  same report shows the consequence: the second tap's `pointerup` is on the row's span at y=241 and its
+  `click` lands on a 352x618 div at y=225 - the pane, not the row - so Facebook's row never sees the
+  click. The fit rule is now left out on `/settings` routes only (feed and every other page keep it),
+  and the report carries `set=1` on those pages so the next report says which branch ran.
+- **A tap is not taken for a video it is nowhere near.** The video-tap guard asked the structure first
+  (`videoOf`), so a row living in a container that also holds a video was taken, prevented and spent
+  on that video. The finger's own position now decides: a tap is the video's only when it lands inside
+  the picture's box or in the player's own small wrapper. Pinned by `tools/settings-harness.js`.
+- **The crop's numbers are in every report.** The `img[...]` measurement sat inside the video branch,
+  so a post with a photo and no video carried no numbers at all - the one report that would settle the
+  crop could not. It is now printed on every report, with `cut=` for a box that runs past the screen.
+  Nothing about the photo's layout was changed: the fix waits for his numbers (`nat`, `box`, `par`,
+  `of`, `iw`, `cut`).
+
+Checked: `node` on all 19 harnesses, all green (shell 21/21, settings 20/20, page-zoom 20/20,
+bar-zoom 61/61, restore 34/34, and the other 14). Not built: no APK, no key, nothing signed here. Not
+checked: any of it on his phone.
+
 Ahmed asked (2026-12-22) for a separate copy of FaceTop he can install beside the working app, so he
 can try the new shell without touching the copy he uses every day.
 

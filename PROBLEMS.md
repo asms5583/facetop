@@ -7,6 +7,45 @@ entries produced; this file holds the reports themselves.
 
 ---
 
+## 2026-12-23 · "Facebook's own settings rows do not open, and the posts' pictures are cut" (1.2.9, fixed in the next build)
+
+**He said:** «أزرار ضبط الفيسبوك نفسه مش بتفتح» and «والمنشورات المقصودة» - with the shell on, tapping
+a row in Facebook's own settings (Media, for one) does nothing, and a post's photo comes out cut.
+
+**What his reports say.** On `/settings/` (1.2.4): `tap[swallow=0 vnav=0]`, and the tap probe records
+`pointerup` **and** `click` on the row's own `span`, neither of them prevented. So the app is not
+eating the tap, and it adds no element to that page at all (the strip is never built there - there is
+no video to build it for). The second tap in the same probe is the finding: `pointerup` on the row's
+span at y=241, `click` on a `div` 352x618 at y=225. The click landed on the section's pane, not the
+row, so Facebook's row handler never ran. On the feed (1.2.6): `pz=95` with `inner=360`.
+
+**Cause, two parts, both the page layer:**
+1. The page scale never applied. 1.2.4 wrote the scale as a viewport meta, created at document start
+   where there is no `<head>`, so it was appended to `<html>` - and a viewport meta counts only inside
+   the head. The levels did nothing: `pz=95` and `inner=360` is the proof, since a 379 px layout
+   reports 379. The desktop page therefore stayed at the device width, at scale 1, which is what
+   squeezes a desktop dialog into 352 px and what makes a photo's box wider than the screen.
+2. The fit rule (`body{min-width:0}`) drops Facebook's own minimum width on every page. The feed wants
+   that; Facebook's settings dialog does not - with the minimum gone, its two columns collapse into the
+   screen width and the section's pane ends up over the rows. That is the y=241 / y=225 pair above.
+
+**Fix:** the viewport meta goes into the head (and is moved there on the first `readystatechange`),
+written as `width=379` with no `initial-scale` so Chromium fits the wider layout to the screen instead
+of running it off the edge; the base width comes from the screen itself when the document is already
+scaled or reports the WebView's 980 px default. The fit rule is left out on `/settings` routes only.
+And the video-tap guard no longer takes a tap that is nowhere near a picture: the finger's position
+decides, not a video that merely shares a container.
+
+**Measured, not fixed yet:** the photo crop. The `img[...]` measurement only ran when a video was on
+screen, so no report carried it; it is now in every report (`nat`, `box`, `par`, `of`, `iw`, `cut`).
+The next report with `cut=1` and a `box` wider than `iw` is a screen cut; `of=cover` with a box that
+fits is Facebook's own crop. Nothing about the photo's layout is changed until that number exists.
+
+**Harnesses:** `tools/settings-harness.js` (20 checks) and `tools/page-zoom-harness.js` (20 checks),
+both red on the previous code (12/20 and 12/16) and green now.
+
+---
+
 ## 2026-12-12 · "black again, and it reloads when I come back" (1.8 vc44 → vc45, open)
 
 **He said:** «للاسف سواد برضه» and «واعادة تحميل». His recording opens on the WebView's own

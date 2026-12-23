@@ -45,7 +45,20 @@
   // over the page in the bottom corner. It is the site's, not the app's, and he does not want it.
   // Matched by its own accessible name only, so the comment box and every other button stay.
   var SHELL_NO_COMPOSE = '[role="button"][aria-label*="New message" i],[role="button"][aria-label*="رسالة جديدة" i]{display:none!important}';
-  function shellCss() { return C.shell ? SHELL_FIT + SHELL_NO_COMPOSE : ''; }
+  // Facebook's own settings are a two-column desktop dialog: a column of rows on the left and the
+  // section beside it. The fit rule drops Facebook's own minimum width, and on a phone that squeezes
+  // both columns into the screen width until the section's pane sits over the rows - the row under
+  // his finger is then behind the pane, and the click lands on the pane instead of the row (his
+  // 1.2.4 report, /settings/: pointerup on the row's span at y=241, click on a 352x618 div at y=225,
+  // and the row never opened). The feed wants the fit; a settings dialog does not, so there the page
+  // keeps the geometry Facebook gave it - the same geometry it has with the shell off.
+  function settingsRoute() {
+    try { return /^\/settings(\/|$)/.test(location.pathname); } catch (x) { return false; }
+  }
+  function shellCss() {
+    if (!C.shell) return '';
+    return (settingsRoute() ? '' : SHELL_FIT) + SHELL_NO_COMPOSE;
+  }
   var shellTopLast = -1, shellBotLast = -1;
   function shellPad() {
     try {
@@ -1185,12 +1198,36 @@
         }
       } catch (x) {}
     };
+    // Is the finger inside the player itself? The picture's own box, or the small wrapper Facebook
+    // puts around it (the letterbox area he can tap as well). A page container that merely holds a
+    // video is not the player: Facebook's own settings rows sit in containers that hold one too, and
+    // there a tap on a row was taken, prevented and spent on that video - the row never opened.
+    var inPlayer = function (v, x, y) {
+      if (!v) return false;
+      try {
+        var b = v.getBoundingClientRect();
+        if (!b.width || !b.height) return false;
+        if (x >= b.left - 8 && x <= b.right + 8 && y >= b.top - 8 && y <= b.bottom + 8) return true;
+        var pr = null;
+        try { pr = v.closest('[role=presentation]'); } catch (x2) { pr = null; }
+        if (!pr) return false;
+        var a = pr.getBoundingClientRect();
+        if (!a.width || !a.height) return false;
+        // A player's wrapper is about the size of the picture. Anything much bigger is a page box.
+        if (a.width > b.width * 1.35 || a.height > b.height * 1.35) return false;
+        return x >= a.left - 8 && x <= a.right + 8 && y >= a.top - 8 && y <= a.bottom + 8;
+      } catch (x3) { return false; }
+    };
     var take = function (e, kind) {
       var t = e.target;
       if (!t || !t.closest) return;
-      var v = videoOf(t);
-      if (!v) v = videoAtPoint(e.clientX || 0, e.clientY || 0);
+      // The finger's own position decides. A video that is somewhere in the same wrapper is not the
+      // thing he touched, so the structural answer is only a fallback for a tap that lands inside the
+      // player's own box.
+      var at = videoAtPoint(e.clientX || 0, e.clientY || 0);
+      var v = at || videoOf(t);
       if (!v) { window.__fbcVX = 'novid'; return; }
+      if (!at && !inPlayer(v, e.clientX || 0, e.clientY || 0)) { window.__fbcVX = 'off-video'; return; }
       if (isControl(t, v) || smallLabeled(t, v)) { window.__fbcVC = (window.__fbcVC || 0) + 1; window.__fbcVX = 'control'; return; }
       try {
         var rl = (t.getAttribute && t.getAttribute('role')) || '';
@@ -1309,17 +1346,43 @@
   // point and the drawing then share one coordinate system, because the scaling is Chromium's own page
   // scale, not a style we wrote.
   var pzBase = 0, pzMeta = null;
+  // A <meta name="viewport"> counts only inside <head>. This script runs at document start, before
+  // there is a head, so the meta was written onto <html> and stayed there for the life of the page:
+  // the levels did nothing at all (his 1.2.6 report on the feed: pz=95 with inner=360 - a 379 px
+  // layout would have reported 379). It goes in the head, and is moved there the moment the head
+  // exists, because that is where the browser reads it.
+  function pzPlace(m) {
+    try {
+      var head = document.head;
+      if (head && m.parentElement !== head) head.appendChild(m);
+    } catch (x) {}
+  }
   function pageZoom() {
     try {
       var k = (C.pz || 100) / 100, de = document.documentElement;
       // A document that still carries the old value from an earlier build must not keep it.
       if (de.style.zoom) de.style.zoom = '';
       // The unscaled width of the screen in CSS px, read once, before our own viewport is applied.
-      if (!pzBase && innerWidth > 200) pzBase = Math.round(innerWidth);
+      // Only a document that is not scaled yet can tell us the screen's own width.
+      if (!pzBase && innerWidth > 200) {
+        var sc = 1;
+        try { sc = (window.visualViewport && window.visualViewport.scale) || 1; } catch (x) {}
+        // The screen itself, in CSS px. The only other source, and the one that cannot be talked
+        // into a layout width by a page or a default.
+        var dw = 0;
+        try { dw = Math.round((window.screen && window.screen.width ? window.screen.width : 0) / (devicePixelRatio || 1)); } catch (x) { dw = 0; }
+        var iw = Math.round(innerWidth);
+        if (Math.abs(sc - 1) > 0.02) pzBase = dw > 200 ? dw : 0;          // already scaled: this is the layout
+        else pzBase = (dw > 200 && iw > dw * 1.5) ? dw : iw;              // a 980 px default is not the screen
+      }
       if (pzBase) {
+        // A width, and no initial-scale: with an explicit initial-scale of 1 Chromium keeps the scale
+        // at 1 and the wider layout simply runs off the screen. With the width alone it fits the
+        // layout to the screen, which is the whole point - the page is laid out wider and drawn
+        // smaller, and one CSS px is one drawing unit for both the finger and the rect.
         var want = (k >= 1)
           ? 'width=device-width, initial-scale=1'
-          : 'width=' + Math.round(pzBase / k) + ', initial-scale=1';
+          : 'width=' + Math.round(pzBase / k);
         var m = pzMeta && pzMeta.isConnected ? pzMeta : document.querySelector('meta[name="viewport"]');
         if (!m) {
           m = document.createElement('meta');
@@ -1327,15 +1390,23 @@
           (document.head || de).appendChild(m);
         }
         pzMeta = m;
+        pzPlace(m);
         // Written once and left alone: rewriting the viewport makes Chromium lay the page out again,
         // and a page that is laid out again on every tick is a page that stutters.
         if (m.getAttribute('content') !== want) m.setAttribute('content', want);
       }
-      // The shell's room is a screen size written in page px; with no CSS zoom the two are equal.
+      // The shell's room is a screen size written in page px. The page scale is Chromium's own and
+      // moves no rect, so a style value and a rect are the same number here; the app sends 0 for
+      // both bars anyway - the room they take is the app's own layout (applyShellRoom).
       shellPad();
     } catch (x) {}
   }
   pageZoom();
+  // The head is parsed after this script has run, and the browser reads the viewport there: one more
+  // pass when the document moves on. It writes only when the value it wants has changed.
+  try {
+    document.addEventListener('readystatechange', function () { try { pageZoom(); } catch (x) {} });
+  } catch (x) {}
 
   // ---- like, comment, share: centred, in the order they already have (2026-12-14) ----
   // He asked for the three to sit centred under a post, without reordering them. Only the row's own
@@ -2956,6 +3027,32 @@
   document.addEventListener('pointerup', noteTap, true);
   window.__fbcTaps = function () { return taps.join(' ; '); };
 
+  // His report that a post's photo is cut on both sides (2026-12-22). This says which kind of cut it
+  // is: a photo drawn bigger than its box (object-fit: cover), or a box wider than the screen.
+  // Nothing is changed here. It is measured on every report, video or no video: until 1.2.9 it sat
+  // inside the video branch, so a post with a photo and no video never carried the numbers.
+  function imgReport() {
+    try {
+      var best = null, ba = 0, ims = document.querySelectorAll('img,[role=img]');
+      for (var i = 0; i < ims.length; i++) {
+        var r = ims[i].getBoundingClientRect();
+        var a = Math.min(r.width, innerWidth) * Math.min(r.height, innerHeight);
+        if (a > ba) { ba = a; best = ims[i]; }
+      }
+      if (!best) return 'none';
+      var br = best.getBoundingClientRect();
+      var cs = getComputedStyle(best);
+      var par = best.parentElement ? best.parentElement.getBoundingClientRect() : null;
+      var nw = best.naturalWidth || 0, nh = best.naturalHeight || 0;
+      // cut=1: the box runs past the screen on either side, so the picture is clipped by the screen
+      // itself; of=cover: the picture is drawn bigger than its box and clipped by the box.
+      return 'nat=' + nw + 'x' + nh + ' box=' + Math.round(br.width) + 'x' + Math.round(br.height) +
+        ' par=' + (par ? Math.round(par.width) + 'x' + Math.round(par.height) : '-') +
+        ' of=' + (cs.objectFit || '-') + ' iw=' + Math.round(innerWidth) +
+        ' cut=' + ((br.left < -1 || br.right > innerWidth + 1) ? 1 : 0);
+    } catch (x) { return 'err'; }
+  }
+
   // Numbers for the diagnostic report (no text, no links, no class names).
   window.__fbcMeasure = function () {
     var vs = document.querySelectorAll('video'), best = null, area = 0, all = vs.length;
@@ -2975,7 +3072,7 @@
       ' inner=' + innerWidth + 'x' + innerHeight + ' dpr=' + devicePixelRatio +
       ' dark=' + (C.dark ? 1 : 0) + ' bold=' + (C.bold ? 1 : 0) + ' textzoomAtLoad=' + (C.tz || '') +
       ' noreload=' + (C.noreload !== false ? 1 : 0) + '/vis=' + visBlocked +
-      ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' videos=' + all +
+      ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' set=' + (settingsRoute() ? 1 : 0) + ' videos=' + all +
       ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' x=' + rowExtra + ' w=' + rowWhy + ']' +
       ' r=' + rowRule + ' n=' + rowCounts + ' bar[' + barState + ']' + ' auto[' + autoLast + ']' +
       ' ads[m=' + adHideN + ' s=' + scanN + ']' + ' tick[' + tickMs + 'ms]' + ' scan[reads=' + scanReads + ' ms=' + scanMs + ']' +
@@ -2991,7 +3088,7 @@
             if (a > ba) { ba = a; bv = vs[i]; }
           }
         } catch (x) {}
-        if (!bv) return ' vids[none]';
+        if (!bv) return ' vids[none] img[' + imgReport() + ']';
         var u = '';
         try {
           var rr = bv.getBoundingClientRect();
@@ -3002,27 +3099,7 @@
           ' under=' + (u || '-') +
           ' play[paused=' + (bv.paused ? 1 : 0) + ' rs=' + (bv.readyState || 0) + ' ns=' + (bv.networkState || 0) +
           ' err=' + (bv.error ? bv.error.code : 0) + ']' +
-          ' img[' + (function () {
-            // His report that a post's photo is cut on both sides (2026-12-22). This says which kind
-            // of cut it is: a photo drawn bigger than its box (object-fit: cover), or a box wider
-            // than the screen. Nothing is changed here.
-            try {
-              var best = null, ba = 0, ims = document.querySelectorAll('img,[role=img]');
-              for (var i = 0; i < ims.length; i++) {
-                var r = ims[i].getBoundingClientRect();
-                var a = Math.min(r.width, innerWidth) * Math.min(r.height, innerHeight);
-                if (a > ba) { ba = a; best = ims[i]; }
-              }
-              if (!best) return 'none';
-              var br = best.getBoundingClientRect();
-              var cs = getComputedStyle(best);
-              var par = best.parentElement ? best.parentElement.getBoundingClientRect() : null;
-              var nw = best.naturalWidth || 0, nh = best.naturalHeight || 0;
-              return 'nat=' + nw + 'x' + nh + ' box=' + Math.round(br.width) + 'x' + Math.round(br.height) +
-                ' par=' + (par ? Math.round(par.width) + 'x' + Math.round(par.height) : '-') +
-                ' of=' + (cs.objectFit || '-') + ' iw=' + Math.round(innerWidth);
-            } catch (x) { return 'err'; }
-          })() + ']' +
+          ' img[' + imgReport() + ']' +
           ' autoplay[stopped=' + (window.__fbcAutoStop || 0) + ']' +
           ' who=[' + (window.__fbcWho || '-') + '] after=[' + (window.__fbcAfter || '-') + ']' +
           ' vtap[took=' + (window.__fbcVT || 0) + ' play=' + (window.__fbcVP || 0) +

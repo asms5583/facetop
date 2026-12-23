@@ -229,3 +229,27 @@ And one that cost a feature: an `intent://` navigation is not a page load. Holdi
 `beforeunload` answer and releasing it afterwards does not deliver it - WhatsApp never opened. Taking a
 dialog over means owning the answer for every navigation the page can start, including the ones the app
 uses to hand off to another app. Count a guard; do not answer it.
+
+## 14. A measurement that only runs in one branch is not a measurement
+
+The `img[...]` block that was written for "the photo comes out cut" sat inside the video branch of
+`__fbcMeasure`, so every report from a post with a photo and no video - which is most of them - carried
+no numbers at all. A diagnostic placed where the bug was reported is not the same as a diagnostic
+placed where the bug happens.
+
+**Rule:** a measurement goes where it is always reached, and the report says which branch produced it
+(`set=1` for the settings route, `cut=1` for a box past the screen). If a number cannot be printed on
+the page the complaint is about, the next step is to move the probe, not to guess.
+
+## 15. A meta that is not in the head is not a rule
+
+The page scale was a viewport meta written at document start, before there is a `<head>`, so it was
+appended to `<html>` and never read. Nothing failed, nothing logged: the levels simply did nothing for
+six builds, and the only trace was a number in his report that did not match the setting (`pz=95` with
+`inner=360`).
+
+**Rule:** a document-level element that the browser reads at parse time (`<meta name=viewport>`,
+`<base>`, a preload link) is written into `<head>` and moved there when the head appears - and the
+harness models a document that starts without one. And an explicit `initial-scale=1` is not a no-op:
+it holds the scale at 1, so a wider layout runs off the screen instead of being fitted to it. Write
+the width alone when the point is to fit.
