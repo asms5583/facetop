@@ -5,7 +5,7 @@ import org.junit.Test
 
 class MenuTest {
     @Test fun theMenuKeepsItsDoorsInOrder() {
-        assertEquals(8, Menu.labels.size)
+        assertEquals(9, Menu.labels.size)
         assertEquals(MenuAction.PICK_VIDEO, Menu.actionFor(0))
         assertEquals(MenuAction.SETTINGS, Menu.actionFor(1))
         assertEquals(MenuAction.RELOAD, Menu.actionFor(2))
@@ -14,9 +14,10 @@ class MenuTest {
         assertEquals(MenuAction.COLLECT, Menu.actionFor(5))
         assertEquals(MenuAction.COLLECT_AUTO, Menu.actionFor(6))
         assertEquals(MenuAction.LINK_PROBE, Menu.actionFor(7))
+        assertEquals(MenuAction.KEEPALIVE, Menu.actionFor(8))
     }
 
     @Test fun anIndexPastTheEndStillReports() {
-        assertEquals(MenuAction.REPORT, Menu.actionFor(9))
+        assertEquals(MenuAction.REPORT, Menu.actionFor(10))
     }
 }

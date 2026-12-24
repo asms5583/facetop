@@ -1,13 +1,14 @@
-// The page scale is a viewport meta, and a viewport meta counts only inside <head>. clean.js runs at
-// document start, before there is a head, so until 1.2.9 the meta was written onto <html> and stayed
-// there: the three levels did nothing at all. His 1.2.6 report on the feed is the proof - pz=95 and
-// inner=360, where a 379 px layout would have reported 379.
+// The page scale is a viewport meta, and only the FIRST viewport meta in the document is read.
+// 1.3.0 created its meta at document start (where there is no head, so it hung off <html> and was
+// not read) and moved it into the head behind Facebook's own, so the page's `width=device-width`
+// was the one the browser used and the levels still did nothing. This build takes the page's meta
+// over, and lays the page out at the width it actually needs so nothing runs off the screen.
 //
 // The block is cut out of the real file and run against a fake document, the way the other harnesses
 // here work: no device, no Facebook.
 const fs = require('fs');
 const src = fs.readFileSync(process.env.CLEAN_JS || (__dirname + '/../app/src/main/assets/clean.js'), 'utf8');
-const start = src.indexOf('  var pzBase = 0, pzMeta = null;');
+const start = src.indexOf('  var pzBase = 0, pzMeta = null');
 const end = src.indexOf('  // ---- like, comment, share: centred');
 if (start < 0 || end < 0 || end < start) throw new Error('page-zoom block markers not found');
 const block = src.slice(start, end);
@@ -20,153 +21,162 @@ function check(name, ok, detail) {
 
 function makeNode(tag) {
   return {
-    tagName: tag.toUpperCase(), children: [], parentElement: null, isConnected: true,
-    _attrs: {},
+    tagName: tag.toUpperCase(), children: [], parentElement: null, isConnected: true, firstChild: null,
+    _attrs: {}, _onContent: null,
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null; },
-    setAttribute(k, v) { this._attrs[k] = String(v); },
+    setAttribute(k, v) {
+      this._attrs[k] = String(v);
+      if (k === 'content' && this._onContent) this._onContent(String(v));
+    },
     appendChild(c) {
-      if (c.parentElement) {
-        const i = c.parentElement.children.indexOf(c);
-        if (i >= 0) c.parentElement.children.splice(i, 1);
-      }
-      c.parentElement = this; this.children.push(c); return c;
+      if (c.parentElement) c.parentElement.removeChild(c);
+      c.parentElement = this; this.children.push(c); this.firstChild = this.children[0]; return c;
+    },
+    insertBefore(c, ref) {
+      if (c.parentElement) c.parentElement.removeChild(c);
+      const i = this.children.indexOf(ref);
+      if (i < 0) { this.children.push(c); } else { this.children.splice(i, 0, c); }
+      c.parentElement = this; this.firstChild = this.children[0]; return c;
+    },
+    removeChild(c) {
+      const i = this.children.indexOf(c);
+      if (i >= 0) this.children.splice(i, 1);
+      c.parentElement = null; this.firstChild = this.children[0] || null; return c;
+    },
+    querySelectorAll(sel) {
+      if (sel !== 'meta[name="viewport"]') return [];
+      return this.children.filter((c) => c.getAttribute && c.getAttribute('name') === 'viewport');
     },
   };
 }
 
-// A document that starts with no head (document start) and gets one later, like the real parser.
+// A document whose head already holds Facebook's own viewport meta, and whose layout follows the
+// meta: setting width=N is what makes innerWidth N, the way Chromium re-lays the page out.
 function world(cfg, opts) {
   opts = opts || {};
   const docEl = makeNode('html');
   docEl.style = { zoom: '', setProperty() {} };
+  docEl.scrollWidth = opts.need == null ? 360 : opts.need;
   const head = opts.noHead ? null : makeNode('head');
   const doc = {
     documentElement: docEl,
     head,
+    body: { scrollWidth: opts.need == null ? 360 : opts.need },
     _listeners: {},
-    _metas: [],
     addEventListener(t, f) { (this._listeners[t] = this._listeners[t] || []).push(f); },
-    createElement(tag) { const n = makeNode(tag); if (tag === 'meta') this._metas.push(n); return n; },
+    createElement(tag) { const n = makeNode(tag); n._onContent = onContent; return n; },
+    querySelectorAll(sel) {
+      if (sel === 'meta[name="viewport"]') {
+        return (doc.head ? doc.head.children : []).filter((c) => c.getAttribute && c.getAttribute('name') === 'viewport');
+      }
+      return [];
+    },
     querySelector(sel) {
-      if (sel !== 'meta[name="viewport"]') return null;
-      return this._metas.find((m) => m.isConnected && m.getAttribute('name') === 'viewport') || null;
+      const l = this.querySelectorAll(sel);
+      return l.length ? l[0] : null;
     },
   };
+  const state = { innerWidth: opts.innerWidth == null ? 360 : opts.innerWidth, writes: 0 };
+  // Setting width=N re-lays the page out at N, exactly as the browser would.
+  function onContent(v) {
+    state.writes++;
+    const m = /(?:^|,)\s*width=(\d+)/.exec(v);
+    if (m) state.innerWidth = parseInt(m[1], 10);
+    else if (/width=device-width/.test(v)) state.innerWidth = opts.device || 360;
+    if (opts.needAfter != null) { docEl.scrollWidth = opts.needAfter; doc.body.scrollWidth = opts.needAfter; }
+  }
+  if (head && opts.facebookMeta !== false) {
+    const fb = makeNode('meta');
+    fb._attrs.name = 'viewport';
+    fb._attrs.content = 'width=device-width, initial-scale=1';
+    head.appendChild(fb);
+  }
   const win = { visualViewport: { scale: opts.scale == null ? 1 : opts.scale }, screen: { width: 1080 } };
-  const state = { innerWidth: opts.innerWidth == null ? 360 : opts.innerWidth, pads: 0 };
   const body = 'var innerWidth = __iw();\n' +
     'function shellPad() { __pad(); }\n' +
-    block + '\nreturn { zoom: pageZoom, meta: function () { return pzMeta; }, base: function () { return pzBase; } };';
+    'function getComputedStyle() { return { position: "static" }; }\n' +
+    block + '\nreturn { zoom: pageZoom, meta: function () { return pzMeta; }, base: function () { return pzBase; },' +
+    ' w: function () { return pzW; }, nat: function () { return pzNat; }, set: function () { return pzSet; } };';
   const fn = new Function('window', 'document', 'C', '__iw', '__pad', 'devicePixelRatio', body);
-  const api = fn(win, doc, cfg, () => state.innerWidth, () => { state.pads++; }, 3);
-  return { api, doc, docEl, state };
+  const api = fn(win, doc, cfg, () => state.innerWidth, () => {}, 3);
+  return { api, doc, docEl, state, head };
 }
 
-// 1. Document start: no head yet. The meta must not be left outside the head for the page's life.
+// 1. Document start: no head yet. Nothing must throw, and nothing may be left where the browser
+//    cannot read it once the head exists.
 {
-  const w = world({ pz: 90 }, { noHead: true, innerWidth: 360 });
+  const w = world({ pz: 100 }, { noHead: true, need: 500 });
   w.api.zoom();
-  const first = w.api.meta();
-  check('at document start the meta is created', !!first, String(first && first.tagName));
-  check('and it asks for the wider layout', first && first.getAttribute('content') === 'width=400',
-    first && first.getAttribute('content'));
-  // The parser now makes the head, and the next pass must put it there - that is where the browser
-  // reads it.
+  check('at document start with no head, the pass is harmless', w.api.set() === 0, 'set=' + w.api.set());
   w.doc.head = makeNode('head');
-  w.api.zoom();
-  check('once the head exists the meta is moved into it', w.api.meta().parentElement === w.doc.head,
-    String(w.api.meta().parentElement && w.api.meta().parentElement.tagName));
-  check('and the head holds it, not the document element',
-    w.docEl.children.indexOf(w.api.meta()) < 0 && w.doc.head.children.indexOf(w.api.meta()) === 0,
-    'html=' + w.docEl.children.length + ' head=' + w.doc.head.children.length);
-  check('one meta, not a second one', w.doc._metas.length === 1, 'metas=' + w.doc._metas.length);
-}
-
-// 2. A page whose head is already there: the meta goes straight in, and a second pass writes nothing.
-{
-  const w = world({ pz: 90 }, { innerWidth: 360 });
+  const fb = makeNode('meta');
+  fb._attrs.name = 'viewport';
+  fb._attrs.content = 'width=device-width, initial-scale=1';
+  w.doc.head.appendChild(fb);
   w.api.zoom();
   const m = w.api.meta();
-  check('with a head the meta lands in it', m.parentElement === w.doc.head,
-    String(m.parentElement && m.parentElement.tagName));
-  const content = m.getAttribute('content');
-  let writes = 0;
-  const set = m.setAttribute.bind(m);
-  m.setAttribute = (k, v) => { if (k === 'content') writes++; set(k, v); };
-  w.api.zoom(); w.api.zoom();
-  check('a steady pass rewrites nothing', writes === 0, 'writes=' + writes);
-  check('and the value is unchanged', m.getAttribute('content') === content, m.getAttribute('content'));
+  check('once the head exists our meta is the first child of the head',
+    !!m && w.doc.head.children[0] === m, m ? String(w.doc.head.children.indexOf(m)) : 'no meta');
+  check('and the page\'s own meta is gone, so ours is the only one read',
+    w.doc.head.querySelectorAll('meta[name="viewport"]').length === 1,
+    'metas=' + w.doc.head.querySelectorAll('meta[name="viewport"]').length);
 }
 
-// 3. The levels: 100 is the device's own width, below it the layout gets wider than the screen.
+// 2. A page that already fits: the change is inert. Same meta content Facebook wrote.
 {
-  const a = world({ pz: 100 }, { innerWidth: 360 });
-  a.api.zoom();
-  check('100% asks for the device width', a.api.meta().getAttribute('content') === 'width=device-width, initial-scale=1',
-    a.api.meta().getAttribute('content'));
-  const b = world({ pz: 95 }, { innerWidth: 360 });
-  b.api.zoom();
-  check('95% asks for a 379 px layout, and lets Chromium fit it', b.api.meta().getAttribute('content') === 'width=379',
-    b.api.meta().getAttribute('content'));
+  const w = world({ pz: 100 }, { need: 360 });
+  w.api.zoom();
+  const m = w.api.meta();
+  check('a page that fits is laid out at the device width', m && m.getAttribute('content') === 'width=device-width, initial-scale=1',
+    m && m.getAttribute('content'));
 }
 
-// 4. The base width is the screen's own, read once. A document that is already scaled (the second
-//    pass, after the browser has fitted 400 px into 360) must not read the scaled width back and
-//    walk the layout wider on every pass.
+// 3. The crop: the page needs 500 and the screen is 360. The layout is widened to 500 so the
+//    browser fits it, which is what stops everything past the screen edge from being cut.
 {
-  const w = world({ pz: 90 }, { innerWidth: 360 });
+  const w = world({ pz: 100 }, { need: 500 });
   w.api.zoom();
-  check('the base is the screen width', w.api.base() === 360, 'base=' + w.api.base());
-  w.state.innerWidth = 400;               // what innerWidth reports once the page scale is on
+  const m = w.api.meta();
+  check('a page wider than the screen is laid out at the width it needs', m && m.getAttribute('content') === 'width=500',
+    m && m.getAttribute('content'));
+  const before = w.state.writes;
   w.api.zoom();
-  check('a scaled document does not move the base', w.api.base() === 360, 'base=' + w.api.base());
-  check('and the viewport is not widened again', w.api.meta().getAttribute('content') === 'width=400',
-    w.api.meta().getAttribute('content'));
+  w.api.zoom();
+  check('and it is written once, not on every pass', w.state.writes === before, 'writes=' + w.state.writes);
 }
 
-// 4b. A document that is already scaled when the pass runs: innerWidth is the layout width, so the
-//     screen itself gives the base. Without this the levels would quietly do nothing on a page that
-//     carries a viewport of its own.
+// 4. The level still works when the content is narrower than it asks for: pz 90 lays the page out
+//    at 400 so it is drawn at 90%.
 {
-  const w = world({ pz: 90 }, { innerWidth: 400, scale: 0.9 });
+  const w = world({ pz: 90 }, { need: 360 });
   w.api.zoom();
-  check('a scaled document takes the base from the screen', w.api.base() === 360, 'base=' + w.api.base());
-  check('and the viewport it asks for is the screen width, not the scaled layout',
-    w.api.meta().getAttribute('content') === 'width=400', w.api.meta().getAttribute('content'));
+  const m = w.api.meta();
+  check('pz=90 on a fitting page asks for a wider layout', m && m.getAttribute('content') === 'width=400',
+    m && m.getAttribute('content'));
 }
 
-// 4c. A WebView that lays the page out at its own 980 px default: that is not the screen, and taking
-//     it as the base would ask for a 1089 px layout - a page at a third of its size.
+// 5. Never narrower than the device, and never wider than the cap.
 {
-  const w = world({ pz: 90 }, { innerWidth: 980 });
+  const w = world({ pz: 100 }, { need: 300 });
   w.api.zoom();
-  check('a 980 px default layout is not taken for the screen', w.api.base() === 360, 'base=' + w.api.base());
-  check('so the layout asked for is the screen scaled', w.api.meta().getAttribute('content') === 'width=400',
-    w.api.meta().getAttribute('content'));
+  check('the layout is never narrower than the screen', w.api.w() === 360, 'w=' + w.api.w());
+  const w2 = world({ pz: 100 }, { need: 2000 });
+  w2.api.zoom();
+  check('one stray wide element cannot shrink the page to nothing', w2.api.w() === 760, 'w=' + w2.api.w());
 }
 
-// 5. A document that still carries the old CSS zoom from an earlier build: it is cleared, so the two
-//    scalings can never be on at once.
+// 6. Shrink hysteresis: a panel that opens wide and closes must not leave the page small, and must
+//    not make it flicker either. The wide measurement is kept for a few passes before it is given up.
 {
-  const w = world({ pz: 90 }, { innerWidth: 360 });
-  w.docEl.style.zoom = '0.93';
+  const w = world({ pz: 100 }, { need: 500, needAfter: 360 });
+  check('the wide measurement is taken', w.api.nat() === 500, 'nat=' + w.api.nat());
   w.api.zoom();
-  check('the old style zoom is cleared', w.docEl.style.zoom === '', JSON.stringify(w.docEl.style.zoom));
+  check('one narrow pass does not shrink it back', w.api.nat() === 500, 'nat=' + w.api.nat());
+  w.api.zoom();
+  w.api.zoom();
+  check('a few narrow passes do', w.api.nat() === 360, 'nat=' + w.api.nat());
 }
 
-// 6. The pass that puts the meta in the head runs on its own: the app cannot be relied on to call
-//    again at the right moment.
-{
-  const w = world({ pz: 90 }, { noHead: true, innerWidth: 360 });
-  w.api.zoom();
-  const fns = w.doc._listeners['readystatechange'] || [];
-  check('a readystatechange pass is installed', fns.length > 0, 'listeners=' + fns.length);
-  w.doc.head = makeNode('head');
-  fns.forEach((f) => f());
-  check('and it is what moves the meta into the head', w.api.meta().parentElement === w.doc.head,
-    String(w.api.meta().parentElement && w.api.meta().parentElement.tagName));
-}
-
-const failed = results.filter((r) => !r).length;
-console.log('\n' + (results.length - failed) + '/' + results.length + ' passed');
-process.exit(failed ? 1 : 0);
+const pass = results.filter(Boolean).length;
+console.log('\n' + pass + '/' + results.length + ' checks');
+process.exit(pass === results.length ? 0 : 1);

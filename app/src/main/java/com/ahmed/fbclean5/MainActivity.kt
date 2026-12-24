@@ -268,6 +268,8 @@ class MainActivity : Activity(), ShellView.Callbacks {
     private var lastRendererLossAt = 0L   // elapsedRealtime of the last renderer loss, 0 = never
     private var lastRetryAt = 0L          // elapsedRealtime of the last automatic retry
     private var restoreAnchor = ""
+    /** True when the battery restriction is off for this app: the report says which state he is in. */
+    private var keepAlive = false
 
     /** The saved place as a JSON list; a 1.4 install only has the single link, which still works. */
     private fun savedAnchors(): String {
@@ -1278,6 +1280,41 @@ class MainActivity : Activity(), ShellView.Callbacks {
         return inset
     }
 
+    /**
+     * Keeping the app alive in the background without a notification.
+     *
+     * He chose no foreground service (2026-12-24), so nothing here can promise the process survives:
+     * Android may still kill it. What this does is the strongest thing left - it asks the system to
+     * stop putting the app to sleep when he leaves it. Without the exemption Doze freezes the app and
+     * drops its sockets within minutes, which is what brings back the reload and the top of the feed.
+     * With it, the app is only killed under real memory pressure.
+     *
+     * [ask] false is the quiet call made once on first run; true is the menu entry, which always
+     * answers with a toast so he can see the state.
+     */
+    private fun askKeepAlive(ask: Boolean) {
+        val pm = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+        val free = try { pm?.isIgnoringBatteryOptimizations(packageName) == true } catch (_: Exception) { false }
+        keepAlive = free
+        if (free) {
+            if (ask) android.widget.Toast.makeText(this, "Battery restriction is already off", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!ask && sp.getBoolean("battAsked", false)) return
+        sp.edit().putBoolean("battAsked", true).apply()
+        try {
+            val i = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            i.data = android.net.Uri.parse("package:" + packageName)
+            startActivity(i)
+        } catch (_: Exception) {
+            try {
+                startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                if (ask) android.widget.Toast.makeText(this, "Not available on this phone", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     /** The menu behind the corner button, also opened by Back on the feed. [withExit] adds a way out. */
     private fun showMenu(withExit: Boolean) {
         val b = AlertDialog.Builder(this@MainActivity)
@@ -1291,6 +1328,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
                     MenuAction.COLLECT -> collectComments()
                     MenuAction.COLLECT_AUTO -> startBatchCollect()
                     MenuAction.LINK_PROBE -> runLinkProbe()
+                    MenuAction.KEEPALIVE -> askKeepAlive(true)
                 }
             }
         if (withExit) b.setNegativeButton("Exit app") { _, _ -> finish() }
@@ -2476,7 +2514,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
             "hist[n=$histN reload=$histReload cls=$histClass idx=$histIdx size=$histSize dir=$histDir] " +
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
-            "tap[swallow=" + ((web as? FbWebView)?.swallowed ?: 0) + " vnav=" + videoTapN + "] shell[" + (if (shellOn) "on" else "off") + " tab=$shellTab taps=$tabN] fab[off] restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
+            "tap[swallow=" + ((web as? FbWebView)?.swallowed ?: 0) + " vnav=" + videoTapN + "] batt=" + (if (keepAlive) 1 else 0) + " shell[" + (if (shellOn) "on" else "off") + " tab=$shellTab taps=$tabN] fab[off] restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
             "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify}] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
@@ -2713,6 +2751,11 @@ class MainActivity : Activity(), ShellView.Callbacks {
                     try { if (onlineNow()) web.evaluateJavascript("window.__fbcOnline&&window.__fbcOnline()", null) } catch (_: Exception) {}
                 }, 1200L)
             } catch (_: Exception) {}
+        }
+        // The quiet half of askKeepAlive: once, on the first return, never as a dialog he did not
+        // ask for again. The menu entry is the door after that.
+        if (!sp.getBoolean("battAsked", false)) {
+            try { web.postDelayed({ try { askKeepAlive(false) } catch (_: Exception) {} }, 2500L) } catch (_: Exception) {}
         }
         if (u != null) return
         atResume = snap()

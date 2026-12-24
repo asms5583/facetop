@@ -1,5 +1,53 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.3.1 (vc36) — the page scale that now really applies, and the desktop page that has to fit
+
+His 2026-12-24 report, on 1.3.0: «لسه المنشورات مقصوصة واعدادات الفيس الاصلية مش شغال برضه كله تقريبا».
+
+**What is actually on his screen.** This app shows Facebook's DESKTOP page - the user agent is a desktop
+one on purpose (`Cfg.UA`) - inside a 360 px WebView (`inner=360x679 dpr=3` in his own 1.2.6 report).
+The desktop feed column is wider than a phone. Laid out at the phone's width, everything past that
+column is simply cut off on both sides: a post's photo and its text, and Facebook's own two-column
+settings dialog, which then has its pane sitting over the rows.
+
+**Why the page scale - the thing that exists to fix exactly this - never did anything.** A viewport
+meta counts only inside `<head>`, and only the FIRST one in the document is read. 1.3.0 created its
+meta at document start, where there is no head, so it hung off `<html>` (not read), and then moved it
+into the head - behind Facebook's own `width=device-width, initial-scale=1`. The browser read
+Facebook's, so the levels still did nothing and the desktop column stayed cut.
+
+**The fix.** The page's own meta is taken over: Facebook's is removed and ours is put first in the
+head, so the only meta in the document is ours. And the width is no longer a fixed level: it is the
+width the page itself needs, measured from `documentElement.scrollWidth` (plus, on `/settings`, the
+widest `position:fixed` box - that dialog is outside the document's scroll width and is the page whose
+rows he cannot reach). Chromium then fits that width to the screen, so nothing runs past the layout
+and nothing is cut. On a page that already fits, the measurement is the device width and the meta
+written is exactly the one Facebook wrote: the change is inert there. The user's level still applies
+when the content is narrower than the level asks for. Growth is immediate; shrinking waits three quiet
+passes, so a panel that opens wide and closes cannot leave the page small, and a page that keeps
+changing cannot make the scale flicker. Capped at 760 px.
+
+**The marker he wants gone.** `__fbcOnline` used to hide Facebook's own «You are currently offline.
+Refresh» banner. He asked for the marker to go and for a real answer instead («علامة قطع وإعادة
+الاتصال تتشال»), so nothing is hidden any more: the page is told the network is back and Facebook's
+own monitor decides what to show.
+
+**Background, without a notification (his choice, 2026-12-24).** No foreground service and no
+persistent notification, so nothing here can promise the process survives. What is done: the battery
+restriction is lifted for the app - asked once, quietly, on the first return, and afterwards from the
+menu's new "Keep alive (battery)" entry - because Doze is what freezes the app and drops its sockets
+within minutes. The place in the feed is already saved on every pause (`anchors`, `pos`) and restored
+on a cold start. The report carries `batt=0|1` so his next report says which state his phone is in.
+
+**Report.** The page block now carries `pzw=` (the layout width written) and `natw=` (the width the
+page said it needed) beside `pz=` and `inner=`, so the next report proves whether the scale applied and
+what the page asked for.
+
+Checked: all 19 harnesses green (page-zoom rewritten for the takeover, 12/12), 156 unit tests, 0
+failures. Version 1.3.1, `versionCode 36`, signed with the Face Two key (`dc029654…`).
+Not checked: any of it on his phone, and whether Facebook's settings dialog is reachable at the new
+width - that one is a hypothesis, not a proven fix.
+
 ## 1.3.0 (vc35) — the settings rows, and the zoom that did nothing
 
 His 2026-12-23 report, on 1.2.9: Facebook's own settings rows (the Media row) do not open while the

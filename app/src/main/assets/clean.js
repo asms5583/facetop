@@ -1284,33 +1284,16 @@
   // Facebook's own "You are currently offline. Refresh" banner, after the app comes back from the
   // background: the page is never paused by us (see MainActivity.onPause), so what dropped is the
   // socket the OS took away while he was in another app, and Facebook's monitor shows its banner
-  // even though the phone is online. Kotlin only calls this when the system says a network is up:
-  // it tells the page it is online again so Facebook retries by itself, and hides that one banner -
-  // the one that carries a Refresh control and says offline - so he is not told a lie. A real
-  // offline state still shows, because then this is never called.
+  // even though the phone is online.
+  //
+  // Until 1.3.0 this hid that banner. He asked for the marker to go and for a real answer instead
+  // (2026-12-24: «علامة قطع وإعادة الاتصال تتشال من التطبيق، وبدلها حل حقيقي»), so nothing is hidden
+  // here any more: the page is told the network is back, and Facebook's own monitor decides what to
+  // show. The keep-alive that stops the socket from being taken away in the first place lives on the
+  // app side, where the OS can be asked to keep the process.
   window.__fbcOnline = function () {
     try { window.dispatchEvent(new Event('online')); } catch (x) {}
     try { document.dispatchEvent(new Event('online')); } catch (x) {}
-    try {
-      var RE = /(currently offline|you are offline|no internet|أنت غير متصل|انت غير متصل|لا يوجد اتصال)/i;
-      var REF = /^(refresh|تحديث|إعادة المحاولة|اعد المحاولة)$/i;
-      var bs = document.querySelectorAll('[role=button],button,a');
-      for (var i = 0; i < bs.length && i < 400; i++) {
-        var b = bs[i];
-        var lab = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).trim();
-        if (!REF.test(lab)) continue;
-        var box = b.parentElement, hop = 0;
-        while (box && box !== document.body && hop < 4) {
-          var t = (box.textContent || '').trim();
-          if (t.length < 90 && RE.test(t)) {
-            box.style.setProperty('display', 'none', 'important');
-            window.__fbcOffN = (window.__fbcOffN || 0) + 1;
-            break;
-          }
-          box = box.parentElement; hop++;
-        }
-      }
-    } catch (x) {}
   };
 
   // No autoplay in the feed (his instruction, 2026-12-22): a video stays still until he taps it.
@@ -1345,17 +1328,68 @@
   // page is scaled instead: a wider layout viewport that Chromium itself fits to the screen. The touch
   // point and the drawing then share one coordinate system, because the scaling is Chromium's own page
   // scale, not a style we wrote.
-  var pzBase = 0, pzMeta = null;
-  // A <meta name="viewport"> counts only inside <head>. This script runs at document start, before
-  // there is a head, so the meta was written onto <html> and stayed there for the life of the page:
-  // the levels did nothing at all (his 1.2.6 report on the feed: pz=95 with inner=360 - a 379 px
-  // layout would have reported 379). It goes in the head, and is moved there the moment the head
-  // exists, because that is where the browser reads it.
-  function pzPlace(m) {
+  //
+  // WHY IT STILL DID NOTHING IN 1.3.0, and what this does instead. A viewport meta counts only inside
+  // <head>, and only the FIRST one in the document is read: the one appended after Facebook's own is
+  // ignored. 1.3.0 created its meta at document start (no head yet, so it hung off <html>, where it is
+  // not read) and moved it into the head afterwards, behind Facebook's. So the page's own
+  // `width=device-width, initial-scale=1` was the one the browser used, and the levels still did
+  // nothing. This takes the page's meta OVER: Facebook's is removed and ours is put first in the head,
+  // so the only meta in the document is ours.
+  //
+  // And the width is no longer a fixed level. This app shows Facebook's DESKTOP page (the user agent
+  // is a desktop one on purpose), and that page has a column wider than a phone: laid out at the
+  // phone's width, everything past it - a post's photo, its text, Facebook's own two-column settings
+  // dialog - is simply cut off on both sides, which is what he kept seeing. So the width is the width
+  // the page actually needs, measured from the page itself, and the browser fits that to the screen.
+  // Nothing is cut because nothing runs past the layout. On a page that already fits, the measurement
+  // is the device width and this writes exactly what Facebook wrote: the change is inert there.
+  var pzBase = 0, pzMeta = null, pzW = 0, pzNat = 0, pzLow = 0, pzSet = 0, pzWant = '';
+  // A page wider than this is not a phone layout any more: capping keeps one stray wide element from
+  // shrinking the whole page to nothing.
+  var PZ_MAX = 760;
+  function pzInstall(want) {
     try {
       var head = document.head;
-      if (head && m.parentElement !== head) head.appendChild(m);
+      if (!head) return false;
+      var old = head.querySelectorAll ? head.querySelectorAll('meta[name="viewport"]') : [];
+      for (var i = 0; i < old.length; i++) {
+        var m = old[i];
+        if (m === pzMeta) continue;
+        try { if (m.parentElement) m.parentElement.removeChild(m); } catch (x) {}
+      }
+      if (!pzMeta) {
+        pzMeta = document.createElement('meta');
+        pzMeta.setAttribute('name', 'viewport');
+      }
+      if (pzMeta.getAttribute('content') !== want) pzMeta.setAttribute('content', want);
+      if (head.firstChild !== pzMeta) {
+        try { head.insertBefore(pzMeta, head.firstChild); } catch (x) { try { head.appendChild(pzMeta); } catch (y) {} }
+      }
+      return true;
+    } catch (x) { return false; }
+  }
+  // The width the page needs. The document's own scroll width covers everything in the flow; a
+  // position:fixed dialog - Facebook's settings is one - is outside it, so on those pages the widest
+  // fixed box is measured too. That dialog is exactly the page whose rows he cannot reach: it has to
+  // fit on screen for its own columns to sit where they belong.
+  function pzNeed() {
+    var n = 0;
+    try {
+      var de = document.documentElement, b = document.body;
+      n = Math.max(de.scrollWidth || 0, (b && b.scrollWidth) || 0, Math.round(innerWidth));
+      if (typeof settingsRoute === 'function' && settingsRoute()) {
+        var fx = document.querySelectorAll('div,section,aside');
+        for (var i = 0; i < fx.length && i < 600; i++) {
+          var e = fx[i], cs = null;
+          try { cs = getComputedStyle(e); } catch (x) { continue; }
+          if (!cs || cs.position !== 'fixed') continue;
+          var w = Math.max(e.scrollWidth || 0, Math.round(e.getBoundingClientRect().width));
+          if (w > n) n = w;
+        }
+      }
     } catch (x) {}
+    return n;
   }
   function pageZoom() {
     try {
@@ -1376,24 +1410,28 @@
         else pzBase = (dw > 200 && iw > dw * 1.5) ? dw : iw;              // a 980 px default is not the screen
       }
       if (pzBase) {
-        // A width, and no initial-scale: with an explicit initial-scale of 1 Chromium keeps the scale
-        // at 1 and the wider layout simply runs off the screen. With the width alone it fits the
-        // layout to the screen, which is the whole point - the page is laid out wider and drawn
-        // smaller, and one CSS px is one drawing unit for both the finger and the rect.
-        var want = (k >= 1)
+        var need = pzNeed();
+        // Grow at once, shrink only after three quiet passes: a route that opens one wide panel and
+        // closes it again must not leave the whole page small, and a page that keeps changing its
+        // width must not make the scale flicker.
+        if (need > pzNat) { pzNat = need; pzLow = 0; }
+        else if (need < pzNat) { pzLow++; if (pzLow >= 3) { pzNat = need; pzLow = 0; } }
+        var want = Math.round(Math.max(pzNat, pzBase / k));
+        if (want > PZ_MAX) want = PZ_MAX;
+        if (want < pzBase) want = pzBase;
+        // A width, and no initial-scale, when the page needs more room: with an explicit
+        // initial-scale of 1 Chromium keeps the scale at 1 and the wider layout simply runs off the
+        // screen. With the width alone it fits the layout to the screen, which is the whole point -
+        // the page is laid out wider and drawn smaller, and one CSS px is one drawing unit for both
+        // the finger and the rect.
+        var content = (want <= pzBase)
           ? 'width=device-width, initial-scale=1'
-          : 'width=' + Math.round(pzBase / k);
-        var m = pzMeta && pzMeta.isConnected ? pzMeta : document.querySelector('meta[name="viewport"]');
-        if (!m) {
-          m = document.createElement('meta');
-          m.setAttribute('name', 'viewport');
-          (document.head || de).appendChild(m);
-        }
-        pzMeta = m;
-        pzPlace(m);
-        // Written once and left alone: rewriting the viewport makes Chromium lay the page out again,
+          : 'width=' + want;
+        pzW = want;
+        // Written only when it changes: rewriting the viewport makes Chromium lay the page out again,
         // and a page that is laid out again on every tick is a page that stutters.
-        if (m.getAttribute('content') !== want) m.setAttribute('content', want);
+        if (content !== pzWant) { pzWant = content; if (pzInstall(content)) pzSet++; }
+        else if (!pzMeta || !pzMeta.isConnected) { if (pzInstall(content)) pzSet++; }
       }
       // The shell's room is a screen size written in page px. The page scale is Chromium's own and
       // moves no rect, so a style value and a rect are the same number here; the app sends 0 for
@@ -3072,7 +3110,7 @@
       ' inner=' + innerWidth + 'x' + innerHeight + ' dpr=' + devicePixelRatio +
       ' dark=' + (C.dark ? 1 : 0) + ' bold=' + (C.bold ? 1 : 0) + ' textzoomAtLoad=' + (C.tz || '') +
       ' noreload=' + (C.noreload !== false ? 1 : 0) + '/vis=' + visBlocked +
-      ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' set=' + (settingsRoute() ? 1 : 0) + ' videos=' + all +
+      ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' pzw=' + pzW + ' natw=' + pzNat + ' set=' + (settingsRoute() ? 1 : 0) + ' videos=' + all +
       ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' x=' + rowExtra + ' w=' + rowWhy + ']' +
       ' r=' + rowRule + ' n=' + rowCounts + ' bar[' + barState + ']' + ' auto[' + autoLast + ']' +
       ' ads[m=' + adHideN + ' s=' + scanN + ']' + ' tick[' + tickMs + 'ms]' + ' scan[reads=' + scanReads + ' ms=' + scanMs + ']' +

@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Keeping the app alive in the background without a foreground service: Android may still
+         kill the process, but with the battery restriction lifted it does so far less often. He
+         chose no notification, so this is the strongest thing that is left. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Uploading and the page's own camera/microphone. Both features are optional in the manifest
          (required=false) so the app still installs on a device without a camera or a microphone. -->
