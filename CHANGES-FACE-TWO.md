@@ -1,6 +1,6 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
-## 1.2.9 + these fixes (vc34, not built yet) — the settings rows, and the zoom that did nothing
+## 1.3.0 (vc35) — the settings rows, and the zoom that did nothing
 
 His 2026-12-23 report, on 1.2.9: Facebook's own settings rows (the Media row) do not open while the
 shell is on, and a post's photo comes out cut. Both are the page layer, and both have a number behind
@@ -37,8 +37,19 @@ them.
   `of`, `iw`, `cut`).
 
 Checked: `node` on all 19 harnesses, all green (shell 21/21, settings 20/20, page-zoom 20/20,
-bar-zoom 61/61, restore 34/34, and the other 14). Not built: no APK, no key, nothing signed here. Not
-checked: any of it on his phone.
+bar-zoom 61/61, restore 34/34, and the other 14). Version 1.3.0, `versionCode 35`, so it installs over
+1.2.9. Not built here: this environment has no Android SDK, no Gradle and not the Face Two key
+(`~/.face2/keys/face2.keystore`), so the APK is cut on the build machine that holds the key:
+
+```sh
+export FACE2_KEYSTORE=/path/to/face2.keystore
+export FACE2_KEYSTORE_PASS=...
+gradle assembleRelease
+apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk   # CN=Face Two
+aapt dump badging ... | grep ^package                                          # 1.3.0, vc35
+```
+
+Not checked: any of it on his phone.
 
 Ahmed asked (2026-12-22) for a separate copy of FaceTop he can install beside the working app, so he
 can try the new shell without touching the copy he uses every day.
