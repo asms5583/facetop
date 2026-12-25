@@ -1,5 +1,42 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.3.3 (vc38) — the base was 980, so the meta was always Facebook's own
+
+His 1.3.1 report, three pages, one number: `pzw=980` everywhere, with `inner=360` on the feed and the
+photo page and `368` on settings. `pzw` is the width the script decided to write, and 980 is Chromium's
+wide-viewport default, not his screen.
+
+**Why.** `screen.width` is not readable at document start in a WebView, so `dw` came back 0 and the old
+base rule took `innerWidth` as the phone - and at document start with `useWideViewPort` that is the
+980 px default. Every later pass then believed the phone was 980 px wide, the page fitted it, so it
+wrote `width=device-width, initial-scale=1`: the same meta Facebook had already written. The
+measurement was never the problem - the base under it was.
+
+**Also, two report fields were being misread**, so they are renamed: `set=` was the settings-route flag,
+not "the meta was written", and `pz=` is his own level, not the state. The page block now carries
+`pz[pzw= natw= base= writes=]` and `setroute=`, where `writes` is how many times the meta was actually
+written.
+
+**The fix.**
+1. A base is taken only when it can be trusted: a real screen width, or a layout width that is not the
+   980 default. Until then nothing is written and the next pass tries again, by which time the page has
+   laid out at the phone's own width.
+2. The widest-block measurement from 1.3.2 now only counts a block that straddles the screen edge; a
+   block parked off to the side is not a reason to shrink the page.
+3. The report fields above.
+
+**What the three reports together prove.** The crop only exists where the content is wider than the
+screen: the feed has `par=500 box=500` inside `iw=360` (`cut=1`), the photo page has `box=340
+of=contain` (`cut=0`), and the settings tap lands on a `344x673` div inside `368` - the touch is
+where it belongs; the desktop pane is simply drawn over the rows. All three follow from one cause.
+
+Checked: 19/19 harnesses green (page-zoom 19/19, four new checks on his own numbers: the 980 default
+is refused as a base, the base becomes 360 once the layout settles, a 500 px column widens the page, an
+off-screen block does not). The shipped `pageZoom` block was run against a page with a 500 px column
+inside an `overflow:hidden` wrapper and `screen.width` stubbed to 0 - the exact 1.3.1 condition - and it
+wrote `width=500` with `base=360` and scale 0.72. 156 unit tests, 0 failures. Version 1.3.3,
+`versionCode 38`, signed with the Face Two key. Not checked on his phone.
+
 ## 1.3.2 (vc37) — the crop: the number 1.3.1 trusted was the clipped one
 
 His 2026-12-25 report, on 1.3.1: «لسه مقصوصة» - the text is still cut.

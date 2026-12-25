@@ -74,7 +74,10 @@ function world(cfg, opts) {
       if (sel.indexOf('div,article') === 0 || sel.indexOf('div,section') === 0) {
         return (opts.blocks || []).map((b) => ({
           scrollWidth: b.w,
-          getBoundingClientRect() { return { width: b.w, height: b.h }; },
+          getBoundingClientRect() {
+            const left = b.left == null ? Math.round((state.innerWidth - b.w) / 2) : b.left;
+            return { width: b.w, height: b.h, left: left, right: left + b.w };
+          },
         }));
       }
       return [];
@@ -99,11 +102,11 @@ function world(cfg, opts) {
     fb._attrs.content = 'width=device-width, initial-scale=1';
     head.appendChild(fb);
   }
-  const win = { visualViewport: { scale: opts.scale == null ? 1 : opts.scale }, screen: { width: 1080 } };
+  const win = { visualViewport: { scale: opts.scale == null ? 1 : opts.scale }, screen: { width: opts.screenWidth == null ? 1080 : opts.screenWidth } };
   const body = 'var innerWidth = __iw();\n' +
     'function shellPad() { __pad(); }\n' +
     'function getComputedStyle() { return { position: "static" }; }\n' +
-    block + '\nreturn { zoom: pageZoom, meta: function () { return pzMeta; }, base: function () { return pzBase; },' +
+    block + '\nreturn { zoom: function () { innerWidth = __iw(); pageZoom(); }, meta: function () { return pzMeta; }, base: function () { return pzBase; },' +
     ' w: function () { return pzW; }, nat: function () { return pzNat; }, set: function () { return pzSet; } };';
   const fn = new Function('window', 'document', 'C', '__iw', '__pad', 'devicePixelRatio', body);
   const api = fn(win, doc, cfg, () => state.innerWidth, () => {}, 3);
@@ -173,16 +176,17 @@ function world(cfg, opts) {
   check('one stray wide element cannot shrink the page to nothing', w2.api.w() === 760, 'w=' + w2.api.w());
 }
 
-// 6. Shrink hysteresis: a panel that opens wide and closes must not leave the page small, and must
-//    not make it flicker either. The wide measurement is kept for a few passes before it is given up.
+// 6. No oscillation: once the page is widened, later passes keep the same width and write nothing.
+//    (The layout is now 500, so innerWidth is 500 and the widest block is 500 - the number cannot
+//    fall back on its own, which is exactly what stops the scale from flickering.)
 {
-  const w = world({ pz: 100 }, { need: 500, needAfter: 360 });
-  check('the wide measurement is taken', w.api.nat() === 500, 'nat=' + w.api.nat());
+  const w = world({ pz: 100 }, { need: 500 });
   w.api.zoom();
-  check('one narrow pass does not shrink it back', w.api.nat() === 500, 'nat=' + w.api.nat());
-  w.api.zoom();
-  w.api.zoom();
-  check('a few narrow passes do', w.api.nat() === 360, 'nat=' + w.api.nat());
+  const first = w.api.w();
+  const writes = w.state.writes;
+  w.api.zoom(); w.api.zoom(); w.api.zoom();
+  check('the widened width is stable across passes', w.api.w() === first && first === 500, 'w=' + w.api.w());
+  check('and the meta is not rewritten once it is right', w.state.writes === writes, 'writes=' + w.state.writes);
 }
 
 // 7. The 1.3.1 bug, exactly: a desktop column wider than the phone, clipped by an overflow:hidden
@@ -209,6 +213,35 @@ function world(cfg, opts) {
   w.api.zoom();
   const first = w.api.w();
   check('the scan finds the column on the first pass', first === 500, 'w=' + first);
+}
+
+// 10. His 1.3.1 report, exactly: pzw=980 with inner=360. At document start a WebView reports no
+//     screen width and Chromium's 980 px wide-viewport default, and 1.3.1 took that 980 as the phone.
+//     Nothing may be written from a base it cannot trust.
+{
+  const w = world({ pz: 100 }, { innerWidth: 980, screenWidth: 0, need: 980, blocks: [] });
+  w.api.zoom();
+  check('the 980 px default is not taken as the phone', w.api.base() === 0, 'base=' + w.api.base());
+  check('and nothing is written from it', w.api.set() === 0 && w.api.meta() === null, 'set=' + w.api.set());
+  // The page lays out at the phone's width on the next pass: now the base is real.
+  w.state.innerWidth = 360;
+  w.docEl.scrollWidth = 360; w.doc.body.scrollWidth = 360;
+  w.api.zoom();
+  check('once the layout is the phone\'s own, the base is that width', w.api.base() === 360, 'base=' + w.api.base());
+}
+
+// 11. The feed's own numbers: a 500 px column clipped inside a 360 px document (cut=1 in his report).
+{
+  const w = world({ pz: 100 }, { innerWidth: 360, need: 360, blocks: [{ w: 500, h: 500 }] });
+  w.api.zoom();
+  check('the feed column widens the page to 500', w.api.w() === 500, 'w=' + w.api.w());
+}
+
+// 12. A block parked off to the side is not an overflow.
+{
+  const w = world({ pz: 100 }, { innerWidth: 360, need: 360, blocks: [{ w: 700, h: 500, left: 5000 }] });
+  w.api.zoom();
+  check('an off-screen block does not widen the page', w.api.w() === 360, 'w=' + w.api.w());
 }
 
 const pass = results.filter(Boolean).length;

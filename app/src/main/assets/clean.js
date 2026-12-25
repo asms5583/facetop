@@ -1404,6 +1404,9 @@
           try { r = e.getBoundingClientRect(); } catch (x) { continue; }
           // A block, not a hairline: a wide divider is not a reason to shrink the page.
           if (!r || r.height < 40 || r.width <= n || r.width > PZ_MAX) continue;
+          // Only a block that runs past the screen counts. One parked off to the side (a hidden
+          // drawer at left: -9999) is not a reason to shrink the page.
+          if (r.right <= 0 || r.left >= innerWidth) continue;
           n = Math.ceil(r.width);
         }
         var fx = document.querySelectorAll('div,section,aside');
@@ -1434,8 +1437,16 @@
         var dw = 0;
         try { dw = Math.round((window.screen && window.screen.width ? window.screen.width : 0) / (devicePixelRatio || 1)); } catch (x) { dw = 0; }
         var iw = Math.round(innerWidth);
-        if (Math.abs(sc - 1) > 0.02) pzBase = dw > 200 ? dw : 0;          // already scaled: this is the layout
-        else pzBase = (dw > 200 && iw > dw * 1.5) ? dw : iw;              // a 980 px default is not the screen
+        // HIS 1.3.1 REPORT: pzw=980 with inner=360. `screen.width` is not readable at document start in
+        // a WebView, so dw came back 0 and the last branch below took innerWidth as the base - and at
+        // document start with useWideViewPort that is Chromium's 980 px default, not the phone. Every
+        // later pass then saw a base of 980, asked for "width=device-width" because the page fit 980,
+        // and wrote the meta Facebook had already written. The measurement was never the problem.
+        // So a base is only taken when it can be trusted: a real screen width, or a layout width that
+        // is not the 980 default. Until then nothing is written and the next pass tries again.
+        if (Math.abs(sc - 1) > 0.02) { if (dw > 200) pzBase = dw; }        // already scaled: this is the layout
+        else if (dw > 200) pzBase = (iw > dw * 1.5) ? dw : iw;             // a 980 px default is not the screen
+        else if (iw > 200 && iw < 800) pzBase = iw;                        // no screen width: only a plausible layout
       }
       if (pzBase) {
         var need = pzNeed();
@@ -3138,7 +3149,7 @@
       ' inner=' + innerWidth + 'x' + innerHeight + ' dpr=' + devicePixelRatio +
       ' dark=' + (C.dark ? 1 : 0) + ' bold=' + (C.bold ? 1 : 0) + ' textzoomAtLoad=' + (C.tz || '') +
       ' noreload=' + (C.noreload !== false ? 1 : 0) + '/vis=' + visBlocked +
-      ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' pzw=' + pzW + ' natw=' + pzNat + ' set=' + (settingsRoute() ? 1 : 0) + ' videos=' + all +
+      ' hidden=' + hiddenN + ' fit=' + (C.fit ? 1 : 0) + ' pz=' + (C.pz || 100) + ' pz[pzw=' + pzW + ' natw=' + pzNat + ' base=' + pzBase + ' writes=' + pzSet + '] setroute=' + (settingsRoute() ? 1 : 0) + ' videos=' + all +
       ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' x=' + rowExtra + ' w=' + rowWhy + ']' +
       ' r=' + rowRule + ' n=' + rowCounts + ' bar[' + barState + ']' + ' auto[' + autoLast + ']' +
       ' ads[m=' + adHideN + ' s=' + scanN + ']' + ' tick[' + tickMs + 'ms]' + ' scan[reads=' + scanReads + ' ms=' + scanMs + ']' +
