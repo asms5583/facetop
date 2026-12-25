@@ -1369,24 +1369,52 @@
       return true;
     } catch (x) { return false; }
   }
-  // The width the page needs. The document's own scroll width covers everything in the flow; a
-  // position:fixed dialog - Facebook's settings is one - is outside it, so on those pages the widest
-  // fixed box is measured too. That dialog is exactly the page whose rows he cannot reach: it has to
-  // fit on screen for its own columns to sit where they belong.
+  // The width the page needs. Two sources, because one of them is blind here.
+  //
+  // `scrollWidth` covers everything in the document's own flow. It cannot see a column that an
+  // ancestor clips with `overflow:hidden` - and that is exactly Facebook's feed: the desktop column
+  // is wider than the phone and its wrapper hides the overflow, so the document reports the phone's
+  // width while the column runs off both sides of it. That is why 1.3.1 measured 360 on his phone and
+  // changed nothing: the number it trusted was the clipped one. So the widest laid-out block is
+  // measured too, on a bounded scan (900 elements, and only a handful of times per route), and the
+  // wider of the two wins. A position:fixed dialog - Facebook's settings is one - is outside both, so
+  // on those routes the widest fixed box is measured as well: that dialog is the page whose rows he
+  // cannot reach, and it has to fit on screen for its own columns to sit where they belong.
+  var pzScanPath = '', pzScanN = 0, pzScanAt = 0;
+  function pzScanNow() {
+    var p = '';
+    try { p = location.pathname || ''; } catch (x) {}
+    if (p !== pzScanPath) return true;
+    return pzScanN < 4 && Date.now() - pzScanAt > 1200;
+  }
   function pzNeed() {
     var n = 0;
     try {
       var de = document.documentElement, b = document.body;
       n = Math.max(de.scrollWidth || 0, (b && b.scrollWidth) || 0, Math.round(innerWidth));
-      if (typeof settingsRoute === 'function' && settingsRoute()) {
-        var fx = document.querySelectorAll('div,section,aside');
-        for (var i = 0; i < fx.length && i < 600; i++) {
-          var e = fx[i], cs = null;
-          try { cs = getComputedStyle(e); } catch (x) { continue; }
-          if (!cs || cs.position !== 'fixed') continue;
-          var w = Math.max(e.scrollWidth || 0, Math.round(e.getBoundingClientRect().width));
-          if (w > n) n = w;
+    } catch (x) {}
+    try {
+      if (pzScanNow()) {
+        pzScanAt = Date.now();
+        pzScanN++;
+        var els = document.querySelectorAll('div,article,section,main,header,img,video,table');
+        var lim = Math.min(els.length, 900);
+        for (var i = 0; i < lim; i++) {
+          var e = els[i], r = null;
+          try { r = e.getBoundingClientRect(); } catch (x) { continue; }
+          // A block, not a hairline: a wide divider is not a reason to shrink the page.
+          if (!r || r.height < 40 || r.width <= n || r.width > PZ_MAX) continue;
+          n = Math.ceil(r.width);
         }
+        var fx = document.querySelectorAll('div,section,aside');
+        for (var j = 0; j < fx.length && j < 600; j++) {
+          var f = fx[j], cs = null;
+          try { cs = getComputedStyle(f); } catch (x) { continue; }
+          if (!cs || cs.position !== 'fixed') continue;
+          var w = Math.max(f.scrollWidth || 0, Math.round(f.getBoundingClientRect().width));
+          if (w > n && w <= PZ_MAX) n = w;
+        }
+        pzScanPath = (function () { try { return location.pathname || ''; } catch (x) { return ''; } })();
       }
     } catch (x) {}
     return n;

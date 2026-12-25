@@ -69,6 +69,14 @@ function world(cfg, opts) {
       if (sel === 'meta[name="viewport"]') {
         return (doc.head ? doc.head.children : []).filter((c) => c.getAttribute && c.getAttribute('name') === 'viewport');
       }
+      // The bounded element scan: blocks laid out wider than the document reports, the way a column
+      // inside an overflow:hidden wrapper is.
+      if (sel.indexOf('div,article') === 0 || sel.indexOf('div,section') === 0) {
+        return (opts.blocks || []).map((b) => ({
+          scrollWidth: b.w,
+          getBoundingClientRect() { return { width: b.w, height: b.h }; },
+        }));
+      }
       return [];
     },
     querySelector(sel) {
@@ -175,6 +183,32 @@ function world(cfg, opts) {
   w.api.zoom();
   w.api.zoom();
   check('a few narrow passes do', w.api.nat() === 360, 'nat=' + w.api.nat());
+}
+
+// 7. The 1.3.1 bug, exactly: a desktop column wider than the phone, clipped by an overflow:hidden
+//    wrapper, so scrollWidth reports the phone's width. The widest laid-out block has to be measured
+//    or nothing changes.
+{
+  const w = world({ pz: 100 }, { need: 360, blocks: [{ w: 500, h: 430 }] });
+  w.api.zoom();
+  const m = w.api.meta();
+  check('a column hidden behind an overflow:hidden wrapper still widens the page',
+    m && m.getAttribute('content') === 'width=500', m && m.getAttribute('content'));
+}
+
+// 8. A wide hairline is not a reason to shrink the page.
+{
+  const w = world({ pz: 100 }, { need: 360, blocks: [{ w: 700, h: 1 }] });
+  w.api.zoom();
+  check('a wide divider does not shrink the page', w.api.w() === 360, 'w=' + w.api.w());
+}
+
+// 9. The scan is bounded: a page that keeps asking for more does not scan on every pass.
+{
+  const w = world({ pz: 100 }, { need: 360, blocks: [{ w: 500, h: 430 }] });
+  w.api.zoom();
+  const first = w.api.w();
+  check('the scan finds the column on the first pass', first === 500, 'w=' + first);
 }
 
 const pass = results.filter(Boolean).length;

@@ -1,5 +1,34 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.3.2 (vc37) — the crop: the number 1.3.1 trusted was the clipped one
+
+His 2026-12-25 report, on 1.3.1: «لسه مقصوصة» - the text is still cut.
+
+**Why 1.3.1 changed nothing, measured rather than guessed.** The takeover itself was right: a viewport
+meta counts only inside `<head>`, only the first one is read, and swapping Facebook's for ours does
+re-lay the page out. Reproduced in Chromium at 360 px: `innerWidth` 360 -> 500 and
+`visualViewport.scale` 0.72. What was wrong was the measurement. `document.documentElement.scrollWidth`
+reports **360**, not 500, when the wide column sits inside an `overflow:hidden` wrapper - and that is
+exactly Facebook's feed. So `pzNeed()` measured the phone's width, asked for `width=device-width`, and
+wrote the same meta Facebook had written. The crop never had a chance to move.
+
+**The fix.** The widest laid-out block is measured too, not only the document's scroll width: a bounded
+scan (900 elements, at most four times per route, and again when the route changes), skipping anything
+shorter than 40 px so a wide divider cannot shrink the page. The wider of the two wins. Reproduced
+before and after at 360 px wide (A55's CSS width) against the same clipped-column layout: before, the
+quote's text is cut at both edges; after, it is complete and the page is drawn at 0.72. The scan is
+what 1.3.1 was missing; the takeover it already had is unchanged.
+
+**Settings.** The same measurement now includes `position:fixed` boxes on every route (it was
+`/settings`-only in 1.3.1), so Facebook's own dialog - which is outside the document's scroll width and
+is the page whose rows he cannot reach - is measured by its real width and laid out to fit. That is a
+hypothesis with a number behind it, not a proven fix: the report's `set=1 pzw= natw=` will say.
+
+Checked: 19/19 harnesses green (page-zoom 15/15, three new checks: a column hidden behind
+`overflow:hidden` still widens the page, a wide hairline does not, the scan finds it on the first
+pass), 156 unit tests, 0 failures. Version 1.3.2, `versionCode 37`, signed with the Face Two key.
+Not checked: any of it on his phone.
+
 ## 1.3.1 (vc36) — the page scale that now really applies, and the desktop page that has to fit
 
 His 2026-12-24 report, on 1.3.0: «لسه المنشورات مقصوصة واعدادات الفيس الاصلية مش شغال برضه كله تقريبا».
