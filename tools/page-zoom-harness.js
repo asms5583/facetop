@@ -148,8 +148,8 @@ function world(cfg, opts) {
   const w = world({ pz: 100 }, { need: 500 });
   w.api.zoom();
   const m = w.api.meta();
-  check('a page wider than the screen is laid out at the width it needs', m && m.getAttribute('content') === 'width=500',
-    m && m.getAttribute('content'));
+  check('a page wider than the screen is laid out at the width it needs',
+    m && m.getAttribute('content') === 'width=500, initial-scale=0.72', m && m.getAttribute('content'));
   const before = w.state.writes;
   w.api.zoom();
   w.api.zoom();
@@ -162,7 +162,7 @@ function world(cfg, opts) {
   const w = world({ pz: 90 }, { need: 360 });
   w.api.zoom();
   const m = w.api.meta();
-  check('pz=90 on a fitting page asks for a wider layout', m && m.getAttribute('content') === 'width=400',
+  check('pz=90 on a fitting page asks for a wider layout', m && m.getAttribute('content') === 'width=400, initial-scale=0.9',
     m && m.getAttribute('content'));
 }
 
@@ -197,7 +197,7 @@ function world(cfg, opts) {
   w.api.zoom();
   const m = w.api.meta();
   check('a column hidden behind an overflow:hidden wrapper still widens the page',
-    m && m.getAttribute('content') === 'width=500', m && m.getAttribute('content'));
+    m && m.getAttribute('content') === 'width=500, initial-scale=0.72', m && m.getAttribute('content'));
 }
 
 // 8. A wide hairline is not a reason to shrink the page.
@@ -242,6 +242,27 @@ function world(cfg, opts) {
   const w = world({ pz: 100 }, { innerWidth: 360, need: 360, blocks: [{ w: 700, h: 500, left: 5000 }] });
   w.api.zoom();
   check('an off-screen block does not widen the page', w.api.w() === 360, 'w=' + w.api.w());
+}
+
+// 13. The scale is written out: an Android WebView does not fit a wide layout by itself, so a width
+//     with no initial-scale is a page drawn at 100% - bigger and more cut, his 1.3.3 report.
+{
+  const w = world({ pz: 100 }, { innerWidth: 360, need: 360, blocks: [{ w: 500, h: 500 }] });
+  w.api.zoom();
+  const c = w.api.meta().getAttribute('content');
+  check('the meta carries the scale, not only the width', /initial-scale=0\.72/.test(c), c);
+}
+
+// 14. Writes are damped: at most three per document, and none for a change under 24 px.
+{
+  const w = world({ pz: 100 }, { innerWidth: 360, need: 360, blocks: [{ w: 500, h: 500 }] });
+  w.api.zoom();
+  check('the first write happens', w.state.writes === 1, 'writes=' + w.state.writes);
+  // A block 8 px wider than what was written: under the threshold, nothing is written.
+  w.docEl.scrollWidth = 508; w.doc.body.scrollWidth = 508;
+  w.state.innerWidth = 500;
+  w.api.zoom();
+  check('a change under 24 px is not written', w.state.writes === 1, 'writes=' + w.state.writes);
 }
 
 const pass = results.filter(Boolean).length;

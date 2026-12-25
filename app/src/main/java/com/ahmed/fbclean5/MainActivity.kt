@@ -635,11 +635,9 @@ class MainActivity : Activity(), ShellView.Callbacks {
             sp.edit().putInt("pz", PZ_LEVELS[0]).putBoolean("pzReset1", true).apply()
         }
 
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
+        // The notification permission is asked for at the first download, not here: a system dialog
+        // over the feed at launch is exactly what he asked to stop (2026-12-25). The download
+        // notification is the only thing that needs it.
 
         // The shell's two bars sit over the page instead of beside it: the page keeps the whole
         // screen, scrolls under them, and the page layer adds the room they take (clean.js, shellPad).
@@ -841,6 +839,12 @@ class MainActivity : Activity(), ShellView.Callbacks {
             builtInZoomControls = false
             displayZoomControls = false
             useWideViewPort = true
+            // The other half of the page scale. A viewport meta with a width wider than the phone only
+            // shrinks the page when the WebView is allowed to fit it to the screen, and that is what
+            // this flag is; it is off by default, which is why 1.3.3 laid his page out at 500 px and
+            // drew it at 100% - bigger and more cut, his 2026-12-25 report. The page layer writes an
+            // explicit initial-scale as well, so either mechanism alone is enough.
+            loadWithOverviewMode = true
             textZoom = sp.getInt("text", 100)
             // A feed video has to be able to start from our own call after we cancel the navigation
             // its tap asked for; without this a play() the page did not ask for is refused and the
@@ -2625,6 +2629,12 @@ class MainActivity : Activity(), ShellView.Callbacks {
         "☑ Compress the file after download (smaller)" else "☐ Compress the file after download (smaller)"
 
     private fun startDownload(kind: String, v: String, a: String?, vc: String = "") {
+        // Asked for here, the moment a notification is actually wanted, and never at launch.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            try { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) } catch (_: Exception) {}
+        }
         // One download at a time, refused here so the running one is never disturbed.
         if (DownloadService.isBusy()) {
             Toast.makeText(this, "A download is running, wait for it to finish", Toast.LENGTH_SHORT).show()
@@ -2752,11 +2762,9 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 }, 1200L)
             } catch (_: Exception) {}
         }
-        // The quiet half of askKeepAlive: once, on the first return, never as a dialog he did not
-        // ask for again. The menu entry is the door after that.
-        if (!sp.getBoolean("battAsked", false)) {
-            try { web.postDelayed({ try { askKeepAlive(false) } catch (_: Exception) {} }, 2500L) } catch (_: Exception) {}
-        }
+        // Nothing system-level is opened from here any more. His 2026-12-25 instruction: no screen
+        // may appear on its own. The battery exemption is the menu's "Keep alive (battery)" entry and
+        // only runs when he taps it.
         if (u != null) return
         atResume = snap()
         resumeHost = hostOf(web.url)

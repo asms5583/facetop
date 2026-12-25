@@ -1463,14 +1463,23 @@
         // screen. With the width alone it fits the layout to the screen, which is the whole point -
         // the page is laid out wider and drawn smaller, and one CSS px is one drawing unit for both
         // the finger and the rect.
+        // HIS 2026-12-25 REPORT, on 1.3.3: `inner=500` with no scale - the page was laid out wider and
+        // drawn at 100%, so every post was BIGGER and more cut, not smaller. A width alone is not a
+        // scale in an Android WebView: `loadWithOverviewMode` is off by default there, so the layout is
+        // not fitted to the screen. The scale is therefore written out: initial-scale = the phone's own
+        // width over the width the page needs (360/500 = 0.72). The WebView side turns overview mode on
+        // as well, so either mechanism alone is enough.
+        var scale = want > pzBase ? Math.round((pzBase / want) * 1000) / 1000 : 1;
         var content = (want <= pzBase)
           ? 'width=device-width, initial-scale=1'
-          : 'width=' + want;
-        pzW = want;
-        // Written only when it changes: rewriting the viewport makes Chromium lay the page out again,
-        // and a page that is laid out again on every tick is a page that stutters.
-        if (content !== pzWant) { pzWant = content; if (pzInstall(content)) pzSet++; }
-        else if (!pzMeta || !pzMeta.isConnected) { if (pzInstall(content)) pzSet++; }
+          : 'width=' + want + ', initial-scale=' + scale;
+        // Written only when it changes, and only when it matters: at least 24 px of difference, at most
+        // three writes per document. His 1.3.3 settings report carried writes=9 - nine full re-layouts
+        // of Facebook's settings page, which is a page that flashes when it is laid out again.
+        if (content !== pzWant && (pzSet === 0 || (Math.abs(want - pzW) >= 24 && pzSet < 3))) {
+          if (pzInstall(content)) { pzWant = content; pzW = want; pzSet++; }
+        }
+        else if (!pzMeta || !pzMeta.isConnected) { if (pzInstall(content)) { pzWant = content; pzW = want; pzSet++; } }
       }
       // The shell's room is a screen size written in page px. The page scale is Chromium's own and
       // moves no rect, so a style value and a rect are the same number here; the app sends 0 for

@@ -1,5 +1,32 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.3.4 (vc39) — the width was never a scale in a WebView
+
+His 2026-12-25 report on 1.3.3: «المنشورات بقت أكبر ومقصوصة أكتر». `inner=500` with no scale.
+
+**Why 1.3.3 made it worse.** A viewport meta wider than the phone only shrinks the page when the
+WebView is allowed to fit that width to the screen, and that is `loadWithOverviewMode` - off by default
+in an Android WebView. So the page was laid out at 500 px and drawn at 100%: every post bigger and more
+cut, exactly as he said. Chromium on the desktop fits a wide layout by itself, which is why the same
+page behaved correctly in the simulation and wrongly on his phone. The simulation could not see a
+WebView setting.
+
+**The fix, both halves.** The page layer now writes the scale out with the width -
+`width=500, initial-scale=0.72` (the phone's own width over the width the page needs) - and the WebView
+turns `loadWithOverviewMode` on, so either mechanism alone is enough.
+
+**Two more things from his instruction of the same day.**
+- No screen may open by itself: the automatic battery-exemption prompt is gone. It is the menu's
+  "Keep alive (battery)" entry and only runs when he taps it. The notification permission moved from
+  launch to the first download, so nothing system-level appears over the feed at startup.
+- The meta is written at most three times per document, and never for a change under 24 px. His 1.3.3
+  settings report carried `writes=9` - nine full re-layouts of Facebook's settings page.
+
+Checked: 22/22 page-zoom harness checks (the meta must carry `initial-scale=0.72`; a change under
+24 px is not written), 19/19 harnesses, 156 unit tests, 0 failures. The shipped block run against the
+500 px column with `screen.width` stubbed to 0 writes `width=500, initial-scale=0.72` and the text is
+complete. Version 1.3.4, `versionCode 39`, signed with the Face Two key. Not checked on his phone.
+
 ## 1.3.3 (vc38) — the base was 980, so the meta was always Facebook's own
 
 His 1.3.1 report, three pages, one number: `pzw=980` everywhere, with `inner=360` on the feed and the
