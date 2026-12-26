@@ -119,6 +119,7 @@ function world(cfg, opts) {
     head.appendChild(fb);
   }
   const win = { visualViewport: { scale: opts.scale == null ? 1 : opts.scale }, screen: { width: opts.screenWidth == null ? 1080 : opts.screenWidth } };
+  const loc = { pathname: opts.path || '/' };
   const body = 'var innerWidth = __iw();\n' +
     'function shellPad() { __pad(); }\n' +
     'function getComputedStyle(el) { return { position: (el && el.__fixed) ? "fixed" : "static" }; }\n' +
@@ -126,9 +127,9 @@ function world(cfg, opts) {
     block + '\nreturn { zoom: function () { innerWidth = __iw(); pageZoom(); }, meta: function () { return pzMeta; }, base: function () { return pzBase; },' +
     ' w: function () { return pzW; }, nat: function () { return pzNat; }, set: function () { return pzSet; },' +
     ' reel: function (on) { __reel = !!on; } };';
-  const fn = new Function('window', 'document', 'C', '__iw', '__pad', 'devicePixelRatio', body);
-  const api = fn(win, doc, cfg, () => state.innerWidth, () => {}, 3);
-  return { api, doc, docEl, state, head };
+  const fn = new Function('window', 'document', 'C', '__iw', '__pad', 'devicePixelRatio', 'location', body);
+  const api = fn(win, doc, cfg, () => state.innerWidth, () => {}, 3, loc);
+  return { api, doc, docEl, state, head, loc, opts };
 }
 
 // 1. Document start: no head yet. Nothing must throw, and nothing may be left where the browser
@@ -320,6 +321,26 @@ function world(cfg, opts) {
   const want = 'width=760, initial-scale=' + Math.round((360 / 760) * 1000) / 1000;
   check('a fixed panel is fitted to its own width, floor or not',
     m && m.getAttribute('content') === want, m && m.getAttribute('content'));
+}
+
+// 22. The write budget is per ROUTE, not per document. Facebook navigates inside one document, so a
+//     budget spent on the feed used to freeze the fit for every route after it - his 2026-12-26
+//     report: «لما بدخل المحفوظ وارجع» the posts are cut again.
+{
+  const o = { need: 360, feed: 400, articles: [400], blocks: [], path: '/' };
+  const w = world({ pz: 100 }, o);
+  w.api.zoom();
+  // Spend the document's whole write budget the way a real session does - three routes, each a
+  // little wider - so the next route has no write left unless the budget is per route.
+  o.feed = 450; o.articles = [450]; w.api.zoom();
+  o.feed = 500; o.articles = [500]; w.api.zoom();
+  check('the budget is spent on the routes before it', w.api.set() === 3, 'set=' + w.api.set() + ' w=' + w.api.w());
+  // The same document, a new address: no feed, and a wide block where the feed used to be.
+  w.loc.pathname = '/saved';
+  o.feed = null; o.articles = []; o.blocks.push({ w: 760, h: 900 });
+  w.api.zoom(); w.api.zoom();
+  check('a new route is measured again instead of keeping the old width',
+    w.api.w() === Math.round(360 / 0.65), 'w=' + w.api.w());
 }
 
 const pass = results.filter(Boolean).length;

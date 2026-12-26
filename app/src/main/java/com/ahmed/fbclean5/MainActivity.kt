@@ -2941,11 +2941,58 @@ class MainActivity : Activity(), ShellView.Callbacks {
         // A tap on the tab he is already on must not reload the page: that is the forced refresh he
         // asked us to stop, and the feed is the page he is most often on.
         if (Shell.isPageOf(tab, web.url)) { shellTab = id; shell?.setActive(id); return }
+        // Coming back to a page we still have behind us walks the history instead of loading it. A
+        // loadUrl here is a NEW DOCUMENT: the feed came back at the top with his post gone and the
+        // page fit starting over (his 2026-12-26 report: «لما بدخل المحفوظ وارجع» the posts are cut
+        // again, and «بيحصل ضياع للمنشور»). goBack keeps the live document, so the post he was on and
+        // its scroll position come back with it and nothing is fetched.
+        if (backTo(tab)) {
+            tabN++
+            shellTab = id
+            shell?.setActive(id)
+            atNav = snap()
+            return
+        }
         tabN++
         shellTab = id
         shell?.setActive(id)
         atNav = snap()
+        // Nothing to walk back to: the page is loaded fresh, so the feed is told where he was.
+        if (tab.id == Shell.HOME) armFeedRestore()
         try { web.loadUrl(url) } catch (_: Exception) {}
+    }
+
+    /**
+     * Walk back to a page already in history instead of loading it again. Bounded to the six entries
+     * behind the current one: further back is another session, not the tab he just left.
+     */
+    private fun backTo(tab: Shell.Tab): Boolean {
+        val target = tab.url ?: return false
+        return try {
+            val l = web.copyBackForwardList() ?: return false
+            val cur = l.currentIndex
+            var i = cur - 1
+            var steps = 0
+            while (i >= 0 && steps < 6) {
+                val e = l.getItemAtIndex(i)
+                if (e != null && Shell.samePage(target, e.url)) {
+                    web.goBackOrForward(i - cur)
+                    return true
+                }
+                i--
+                steps++
+            }
+            false
+        } catch (_: Exception) { false }
+    }
+
+    /** The feed comes back on the post he left, not at the top of it. */
+    private fun armFeedRestore() {
+        try {
+            restoreAnchor = savedAnchors()
+            restorePending = restoreAnchor.isNotEmpty()
+            restoreOnResume = false
+        } catch (_: Exception) {}
     }
 
     override fun onShellLogo() = shellGo(Cfg.HOME)

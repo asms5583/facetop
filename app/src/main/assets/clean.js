@@ -1495,7 +1495,11 @@
       // of the session - the same shape of bug as the 760 on a 360 screen.
       var pp = '';
       try { pp = location.pathname || ''; } catch (x) {}
-      if (pp !== pzPath) { pzPath = pp; pzNat = 0; pzLow = 0; pzPan = 0; }
+      // The write budget is per ROUTE, not per document: Facebook navigates inside one document, and
+      // three writes spent on the feed left the next route - or the feed he came back to - frozen at
+      // the previous route's width. His 2026-12-26 report: «لما بدخل المحفوظ وارجع» the posts are cut
+      // again. A new address starts with a fresh measurement and a fresh budget.
+      if (pp !== pzPath) { pzPath = pp; pzNat = 0; pzLow = 0; pzPan = 0; pzSet = 0; }
       // A document that still carries the old value from an earlier build must not keep it.
       if (de.style.zoom) de.style.zoom = '';
       // The unscaled width of the screen in CSS px, read once, before our own viewport is applied.
@@ -3226,10 +3230,24 @@
   // Numbers for the diagnostic report (no text, no links, no class names).
   // What the next report has to carry for the two things he photographed: the feed's own column and
   // whether any post runs past the screen, and the panel whose last rows he could not reach.
+  // The route the numbers belong to, because a report copied on /saved says nothing about the feed
+  // and used to read like a broken measurement (`feed[col=0 arts=0]`, his 2026-12-26 report).
+  function routeTag() {
+    try {
+      var p = location.pathname || '';
+      if (/^\/saved(\/|$)/.test(p)) return 'saved';
+      if (/^\/(home\.php)?\/?$/.test(p)) return 'home';
+      if (/^\/notifications(\/|$)/.test(p)) return 'notify';
+      if (/^\/messages(\/|$)/.test(p)) return 'msgs';
+      if (/^\/settings(\/|$)/.test(p)) return 'settings';
+      return 'other';
+    } catch (x) { return '?'; }
+  }
   function feedReport() {
     var col = 0, over = 0, n = 0;
     try {
       var f = document.querySelector('[role="feed"]');
+      if (!f) return 'feed[none rt=' + routeTag() + ']';
       if (f) col = Math.round(f.getBoundingClientRect().width);
       var arts = document.querySelectorAll('[role="feed"] [role="article"]');
       for (var i = 0; i < arts.length && i < 12; i++) {
@@ -3239,7 +3257,7 @@
         n++;
       }
     } catch (x) {}
-    return 'feed[col=' + col + ' arts=' + n + ' over=' + over + ']';
+    return 'feed[col=' + col + ' arts=' + n + ' over=' + over + ' rt=' + routeTag() + ']';
   }
   function panelReport() {
     var ch = 0, sh = 0, top = 0;
@@ -3254,7 +3272,8 @@
         if (h > ch) { ch = h; sh = Math.round(f.scrollHeight || 0); top = Math.round(f.scrollTop || 0); }
       }
     } catch (x) {}
-    return 'panel[ch=' + ch + ' sh=' + sh + ' top=' + top + ' max=' + Math.max(0, sh - ch) + ']';
+    if (!ch) return 'panel[none rt=' + routeTag() + ']';
+    return 'panel[ch=' + ch + ' sh=' + sh + ' top=' + top + ' max=' + Math.max(0, sh - ch) + ' rt=' + routeTag() + ']';
   }
   window.__fbcMeasure = function () {
     var vs = document.querySelectorAll('video'), best = null, area = 0, all = vs.length;

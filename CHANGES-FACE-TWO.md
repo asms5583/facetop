@@ -1,5 +1,35 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.3.7 (vc42) — the fit follows the route, and a tab tap stops rebuilding the page
+
+His 2026-12-26 report on 1.3.6: `pzw=500 natw=500 base=418` (the feed width is right), but
+`feed[col=0 arts=0]`, `life[load=7 docs=7]`, `surf[black=1 fix=1]`, and his own words:
+«لما بدخل المحفوظ وارجع» the posts are cut again, and «بيحصل ضياع للمنشور».
+
+**The write budget was per document, not per route.** `pzSet < 3` capped the viewport writes at three
+for the life of the document, and Facebook navigates inside one document: the three writes went on the
+feed, and coming back from /saved the fit was frozen at the width the other route needed. The budget
+and the measurement now reset on every address change, so each route is fitted on its own numbers.
+
+**A tab tap was a new document.** Every tab did `loadUrl`, so Saved then Home was two fresh documents:
+the feed started at the top, the post he was reading was gone, and the fit started from zero. A tap on
+a tab whose page is still behind us now walks the history (`goBackOrForward`) - the live document
+stays, Chromium restores the scroll, and nothing is fetched. Only when there is no matching entry
+within six steps does it load, and then it arms the app's existing anchor restore so the feed comes
+back on the post he left.
+
+**The two new report fields say when they do not apply.** `feed[none rt=saved]` and
+`panel[none rt=saved]` - the zeros in his last report were a report copied on /saved, not a broken
+measurement, and the route is now printed with them.
+
+**The black screen was the watchdog doing its job.** `surf[check=3 black=1 fix=1]` is one blank frame
+found and redrawn, with no reload and no navigation. Fewer viewport writes (the per-route budget) means
+fewer full re-layouts, which is what can blank a frame.
+
+Checked: build, signature, version, 156 unit tests, 19 harnesses, 28 page-zoom checks - including one
+that fails on the old code: three routes spend the document's write budget, then a fourth route must
+still be measured (554, not the frozen 500). Not checked: his phone.
+
 ## 1.3.6 (vc41) — the posts arrive whole, Saved takes the Alerts tab, and the panel he could not scroll
 
 His 2026-12-26 report on 1.3.5 — `img[nat=1585x2048 box=426x550 par=426x550 of=cover iw=418 cut=1]`,
