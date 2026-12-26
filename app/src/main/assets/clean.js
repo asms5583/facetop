@@ -81,7 +81,15 @@
   // without touching any of Facebook's own touch handling.
   // text-size-adjust:none stops Chrome's font autosizing, which re-inflates text on wide blocks and is
   // the other half of "it zooms by itself".
-  var css = 'html,body{touch-action:manipulation!important;-webkit-text-size-adjust:none!important;text-size-adjust:none!important}';
+  // His 2026-12-26 report, verbatim: `img[nat=1585x2048 box=426x550 par=426x550 of=cover iw=418 cut=1]`.
+  // A post's photo is drawn `cover` in a box that is itself 8 px wider than the page, so the photo is
+  // cut at the screen edge and a box whose shape does not match the photo's is cropped inside it. His
+  // instruction is that the whole picture is visible: the box never runs past the page, and the image
+  // keeps its own shape inside whatever box Facebook gives it. Images only - a video on the feed is
+  // the app's own fit engine's business and nothing here may touch it (LESSONS).
+  var FEED_MEDIA = '[role="feed"] [role="article"]{max-width:100%!important}' +
+    '[role="feed"] [role="article"] img{max-width:100%!important;height:auto!important;object-fit:contain!important}';
+  var css = 'html,body{touch-action:manipulation!important;-webkit-text-size-adjust:none!important;text-size-adjust:none!important}' + FEED_MEDIA;
   if (C.bold) css += 'html:not(.fbc-reel) body *{font-weight:700!important}';
   if (C.dark) css += 'html{filter:invert(1) hue-rotate(180deg)}img,video,picture,canvas{filter:invert(1) hue-rotate(180deg)}';
   if (C.shell) css += shellCss();
@@ -150,13 +158,29 @@
     }
   }
 
+  // Facebook labels an ad in the feed with the word "Ad" now (his 2026-12-26 screenshot: ALMASRIA
+  // STEEL, `ads[m=0]` - it was never recognised). The label is its own small element in the post's
+  // header, so it is matched as the WHOLE text of a short element, not as a word inside the post:
+  // a post that merely says «اعلان» in its body is not an ad, and his rule of 2026-12-22 stands -
+  // never hide a post that only looks like one.
+  var AD_LABEL = /^(Ad|Sponsored|إعلان|إعلان ممول|ممول|ممولة)$/;
+  function adLabel(el) {
+    try {
+      var ns = el.querySelectorAll('a,span,[role="link"],[role="button"]');
+      for (var i = 0; i < ns.length && i < 40; i++) {
+        var t = (ns[i].textContent || '').trim().replace(/\s+/g, ' ');
+        if (t.length > 0 && t.length <= 14 && AD_LABEL.test(t)) return true;
+      }
+    } catch (x) {}
+    return false;
+  }
   function shouldHide(el, t) {
     // A sponsored label is a sponsored label wherever it appears, so that rule stays page-wide.
     // The rendered ad role is exact and decides on its own. The label is the fallback, and it is only
     // looked for in the post's header (the author line and the timestamp), never in the body: that is
     // where Facebook prints it, and reading the whole post is what hid real posts that mentioned the
     // word (his rule, 2026-12-22: never hide a post that only looks like an ad).
-    if (C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || isAd(t.slice(0, 200)))) return true;
+    if (C.ads && (el.querySelector('[data-ad-rendering-role],[data-ad-preview]') || isAd(t.slice(0, 200)) || adLabel(el))) return true;
     // The other three are feed concepts - a suggested post, a stranger's post, a reel in the feed - and
     // applied outside the feed they eat the page they are meant to clean up. The clearest case is search:
     // every page and person in the results carries a Follow/Join button, so "hide strangers" hid the
@@ -1345,6 +1369,9 @@
   // Nothing is cut because nothing runs past the layout. On a page that already fits, the measurement
   // is the device width and this writes exactly what Facebook wrote: the change is inert there.
   var pzBase = 0, pzMeta = null, pzW = 0, pzNat = 0, pzLow = 0, pzSet = 0, pzWant = '';
+  // The address the numbers above belong to, and the widest fixed panel measured on it (his
+  // 2026-12-26 screenshot: the panel's own rows were cut and could not be scrolled to).
+  var pzPath = '', pzPan = 0;
   // A page wider than this is not a phone layout any more: capping keeps one stray wide element from
   // shrinking the whole page to nothing.
   var PZ_MAX = 760;
@@ -1381,6 +1408,47 @@
   // on those routes the widest fixed box is measured as well: that dialog is the page whose rows he
   // cannot reach, and it has to fit on screen for its own columns to sit where they belong.
   var pzScanPath = '', pzScanN = 0, pzScanAt = 0;
+  // The widest fixed box on the page. Facebook's dialogs and panels are position:fixed and sit
+  // outside the document's own flow, so neither scrollWidth nor a block scan sees them - and on the
+  // page he photographed (its Menu) the panel IS the page. Measured on the same bounded schedule as
+  // the block scan, never on every pass: a getComputedStyle over 600 elements per tick is exactly
+  // the kind of work that makes the feed feel slow.
+  function fixedPanelWidth() {
+    var w = 0;
+    try {
+      var fx = document.querySelectorAll('div,section,aside');
+      for (var j = 0; j < fx.length && j < 600; j++) {
+        var f = fx[j], cs = null;
+        try { cs = getComputedStyle(f); } catch (x) { continue; }
+        if (!cs || cs.position !== 'fixed') continue;
+        var fw = Math.max(f.scrollWidth || 0, Math.round(f.getBoundingClientRect().width));
+        if (fw > w && fw <= PZ_MAX) w = fw;
+      }
+    } catch (x) {}
+    return w;
+  }
+  // The width the FEED's own column needs, which is not the widest block on the page.
+  //
+  // His 2026-12-26 instruction: «ركز على تظبيط المنشورات - مش أكبر من الشاشة ولا مقصوص، والصور تبان
+  // كاملة». Until now the fit took the widest block anywhere on the page and that came back 760 on a
+  // 360 screen, so the whole page was drawn at 47% (1.3.3/1.3.4) or clipped at the 65% floor
+  // (1.3.5) - the posts were small either way and the column was still cut. Facebook's own column is
+  // about 500 px: fit THAT and the scale is 360/500 = 0.72, the posts arrive whole and the text is
+  // the size he reads.
+  function feedColumn() {
+    var w = 0;
+    try {
+      var f = document.querySelector('[role="feed"]');
+      if (!f) return 0;
+      w = Math.max(w, Math.round(f.getBoundingClientRect().width), f.scrollWidth || 0);
+      var arts = f.querySelectorAll('[role="article"]');
+      for (var i = 0; i < arts.length && i < 8; i++) {
+        var r = arts[i].getBoundingClientRect();
+        if (r.width > w && r.width <= PZ_MAX) w = Math.round(r.width);
+      }
+    } catch (x) { return 0; }
+    return (w > 200 && w <= PZ_MAX) ? w : 0;
+  }
   function pzScanNow() {
     var p = '';
     try { p = location.pathname || ''; } catch (x) {}
@@ -1388,6 +1456,9 @@
     return pzScanN < 4 && Date.now() - pzScanAt > 1200;
   }
   function pzNeed() {
+    // On the feed the column decides, and nothing else on the page gets a vote.
+    var fc = feedColumn();
+    if (fc) return fc;
     var n = 0;
     try {
       var de = document.documentElement, b = document.body;
@@ -1409,14 +1480,8 @@
           if (r.right <= 0 || r.left >= innerWidth) continue;
           n = Math.ceil(r.width);
         }
-        var fx = document.querySelectorAll('div,section,aside');
-        for (var j = 0; j < fx.length && j < 600; j++) {
-          var f = fx[j], cs = null;
-          try { cs = getComputedStyle(f); } catch (x) { continue; }
-          if (!cs || cs.position !== 'fixed') continue;
-          var w = Math.max(f.scrollWidth || 0, Math.round(f.getBoundingClientRect().width));
-          if (w > n && w <= PZ_MAX) n = w;
-        }
+        pzPan = fixedPanelWidth();
+        if (pzPan > n) n = pzPan;
         pzScanPath = (function () { try { return location.pathname || ''; } catch (x) { return ''; } })();
       }
     } catch (x) {}
@@ -1425,6 +1490,12 @@
   function pageZoom() {
     try {
       var k = (C.pz || 100) / 100, de = document.documentElement;
+      // A new address is a new page: a width measured on the last one must not carry over. Without
+      // this, one wide page visited once leaves the feed fitted to a stranger's width for the rest
+      // of the session - the same shape of bug as the 760 on a 360 screen.
+      var pp = '';
+      try { pp = location.pathname || ''; } catch (x) {}
+      if (pp !== pzPath) { pzPath = pp; pzNat = 0; pzLow = 0; pzPan = 0; }
       // A document that still carries the old value from an earlier build must not keep it.
       if (de.style.zoom) de.style.zoom = '';
       // The unscaled width of the screen in CSS px, read once, before our own viewport is applied.
@@ -1464,9 +1535,18 @@
         // page ever needs is the screen.
         try { if (typeof onReelPath === 'function' && (onReelPath() || onVideoPage())) want = pzBase; } catch (x) {}
         // And never smaller than 65%: a page that would need more than that is left at the floor
-        // rather than shrunk to where nothing on it can be read.
-        var floor = Math.round(pzBase / 0.65);
-        if (want > floor) want = floor;
+        // rather than shrunk to where nothing on it can be read. A fixed PANEL is the exception. His
+        // 2026-12-26 screenshot is Facebook's Menu: the floor fitted the page to 554 px while the
+        // panel is laid out for 760, so its rows re-wrapped, grew taller than the screen, and the
+        // last ones were cut with no way to scroll to them. The panel is fitted on its own width
+        // instead - its rows then keep the shape Facebook gave them and every one of them is
+        // reachable.
+        if (pzPan > pzBase && want < pzPan) want = pzPan;
+        if (pzPan > pzBase) { if (want > PZ_MAX) want = PZ_MAX; }
+        else {
+          var floor = Math.round(pzBase / 0.65);
+          if (want > floor) want = floor;
+        }
         // HIS 2026-12-25 REPORT, on 1.3.3: `inner=500` with no scale - the page was laid out wider and
         // drawn at 100%, so every post was BIGGER and more cut, not smaller. A width alone is not a
         // scale in an Android WebView: `loadWithOverviewMode` is off by default there, so the layout is
@@ -3144,6 +3224,38 @@
   }
 
   // Numbers for the diagnostic report (no text, no links, no class names).
+  // What the next report has to carry for the two things he photographed: the feed's own column and
+  // whether any post runs past the screen, and the panel whose last rows he could not reach.
+  function feedReport() {
+    var col = 0, over = 0, n = 0;
+    try {
+      var f = document.querySelector('[role="feed"]');
+      if (f) col = Math.round(f.getBoundingClientRect().width);
+      var arts = document.querySelectorAll('[role="feed"] [role="article"]');
+      for (var i = 0; i < arts.length && i < 12; i++) {
+        var r = arts[i].getBoundingClientRect();
+        if (r.width > col) col = Math.round(r.width);
+        if (r.right > innerWidth + 1 || r.left < -1) over++;
+        n++;
+      }
+    } catch (x) {}
+    return 'feed[col=' + col + ' arts=' + n + ' over=' + over + ']';
+  }
+  function panelReport() {
+    var ch = 0, sh = 0, top = 0;
+    try {
+      var fx = document.querySelectorAll('div,section,aside');
+      for (var i = 0; i < fx.length && i < 600; i++) {
+        var f = fx[i], cs = null;
+        try { cs = getComputedStyle(f); } catch (x) { continue; }
+        if (!cs || cs.position !== 'fixed') continue;
+        var h = Math.round(f.getBoundingClientRect().height);
+        if (h < innerHeight * 0.6) continue;
+        if (h > ch) { ch = h; sh = Math.round(f.scrollHeight || 0); top = Math.round(f.scrollTop || 0); }
+      }
+    } catch (x) {}
+    return 'panel[ch=' + ch + ' sh=' + sh + ' top=' + top + ' max=' + Math.max(0, sh - ch) + ']';
+  }
   window.__fbcMeasure = function () {
     var vs = document.querySelectorAll('video'), best = null, area = 0, all = vs.length;
     for (var i = 0; i < vs.length; i++) {
@@ -3166,6 +3278,7 @@
       ' vpage=' + (onVideoPage() ? 1 : 0) + ' row[f=' + rowFound + ' s=' + rowSet + ' x=' + rowExtra + ' w=' + rowWhy + ']' +
       ' r=' + rowRule + ' n=' + rowCounts + ' bar[' + barState + ']' + ' auto[' + autoLast + ']' +
       ' ads[m=' + adHideN + ' s=' + scanN + ']' + ' tick[' + tickMs + 'ms]' + ' scan[reads=' + scanReads + ' ms=' + scanMs + ']' +
+      ' ' + feedReport() + ' ' + panelReport() +
       // Which video the report is talking about, whether any of our sizing is on it, and what is
       // actually on top of its centre - the three things that separate "we resized it" from "one of
       // our elements swallowed the tap" from "Facebook's own player is not starting".

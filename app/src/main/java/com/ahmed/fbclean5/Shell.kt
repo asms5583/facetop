@@ -14,7 +14,11 @@ object Shell {
     const val HOME = "home"
     const val SEARCH = "search"
     const val MESSAGES_ID = "messages"
-    const val NOTIFY = "notify"
+    // Alerts left the bar on 2026-12-26: he asked for Saved in its place, and a tab that opens a
+    // page he never reaches from the bar is a tab that only takes room. The notifications page itself
+    // is Facebook's and is untouched - it still opens from a notification or a link, and lights no
+    // tab when it does.
+    const val SAVED = "saved"
     const val MENU = "menu"
 
     // The two tabs he removed on 2026-12-22. Their pages still work when he reaches them from a post
@@ -34,14 +38,15 @@ object Shell {
      */
     /** The pages the bar opens. Messages sits in the bar now that the top bar is gone. */
     const val MESSAGES = "https://www.facebook.com/messages/"
-    const val NOTIFY_URL = "https://www.facebook.com/notifications"
+    // Facebook's own saved-items page (the address its Menu row "Saved" opens).
+    const val SAVED_URL = "https://www.facebook.com/saved/"
 
     val tabs: List<Tab> = listOf(
         Tab(HOME, "Home", Cfg.HOME),
         // Search is the app's own dialog, not a page: it has no address to load.
         Tab(SEARCH, "Search", null),
         Tab(MESSAGES_ID, "Messages", MESSAGES),
-        Tab(NOTIFY, "Alerts", NOTIFY_URL),
+        Tab(SAVED, "Saved", SAVED_URL),
         Tab(MENU, "Menu", null)
     )
 
@@ -53,7 +58,8 @@ object Shell {
         if (p == "" || p == "/") return HOME
         // Videos and Friends have no tab since 2026-12-22, so their pages light nothing: the pages
         // themselves are untouched.
-        if (p == "/notifications" || p.startsWith("/notifications/")) return NOTIFY
+        // Notifications lost its tab on 2026-12-26, so its page lights nothing, like /watch/.
+        if (p == "/saved" || p.startsWith("/saved/")) return SAVED
         if (p == "/messages" || p.startsWith("/messages/")) return MESSAGES_ID
         return ""
     }

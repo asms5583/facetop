@@ -14,7 +14,7 @@ import org.junit.Test
 class ShellTest {
 
     @Test fun fiveTabsInTheOrderHeAskedFor() {
-        assertEquals(listOf("home", "search", "messages", "notify", "menu"), Shell.tabs.map { it.id })
+        assertEquals(listOf("home", "search", "messages", "saved", "menu"), Shell.tabs.map { it.id })
         assertEquals(5, Shell.tabs.size)
     }
 
@@ -39,7 +39,7 @@ class ShellTest {
     @Test fun everyPageTabIsAFacebookAddress() {
         Shell.tabs.mapNotNull { it.url }.forEach { assertTrue(it, Cfg.isFacebook(it)) }
         assertTrue(Cfg.isFacebook(Shell.MESSAGES))
-        assertTrue(Cfg.isFacebook(Shell.NOTIFY_URL))
+        assertTrue(Cfg.isFacebook(Shell.SAVED_URL))
     }
 
     @Test fun theFeedIsTheHomeTab() {
@@ -60,11 +60,16 @@ class ShellTest {
         assertEquals("", Shell.activeFor("https://www.facebook.com/friends/requests"))
     }
 
-    @Test fun theAlertsAndMessagesTabs() {
-        assertEquals(Shell.NOTIFY, Shell.activeFor("https://www.facebook.com/notifications"))
-        assertEquals(Shell.NOTIFY, Shell.activeFor("https://www.facebook.com/notifications/123"))
+    // Saved took the Alerts slot on 2026-12-26. The notifications page still exists; it just belongs
+    // to no tab any more, so it must light nothing - the same rule as /watch/.
+    @Test fun theSavedAndMessagesTabs() {
+        assertEquals(Shell.SAVED, Shell.activeFor("https://www.facebook.com/saved"))
+        assertEquals(Shell.SAVED, Shell.activeFor("https://www.facebook.com/saved/"))
+        assertEquals(Shell.SAVED, Shell.activeFor("https://www.facebook.com/saved/all/"))
         assertEquals(Shell.MESSAGES_ID, Shell.activeFor("https://www.facebook.com/messages/"))
         assertEquals(Shell.MESSAGES_ID, Shell.activeFor("https://www.facebook.com/messages/t/42"))
+        assertEquals("", Shell.activeFor("https://www.facebook.com/notifications"))
+        assertEquals("", Shell.activeFor("https://www.facebook.com/notifications/123"))
     }
 
     @Test fun aPostAProfileOrAGroupBelongsToNoTab() {

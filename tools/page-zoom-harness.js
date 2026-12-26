@@ -74,6 +74,7 @@ function world(cfg, opts) {
       if (sel.indexOf('div,article') === 0 || sel.indexOf('div,section') === 0) {
         return (opts.blocks || []).map((b) => ({
           scrollWidth: b.w,
+          __fixed: !!b.fixed,
           getBoundingClientRect() {
             const left = b.left == null ? Math.round((state.innerWidth - b.w) / 2) : b.left;
             return { width: b.w, height: b.h, left: left, right: left + b.w };
@@ -83,6 +84,21 @@ function world(cfg, opts) {
       return [];
     },
     querySelector(sel) {
+      // The feed: its own column is what the fit must use (2026-12-26), so the fake page carries one
+      // when the case says so.
+      if (sel === '[role="feed"]') {
+        if (opts.feed == null) return null;
+        return {
+          scrollWidth: opts.feed,
+          getBoundingClientRect() { return { width: opts.feed, height: 900, left: 0, right: opts.feed }; },
+          querySelectorAll(q) {
+            if (q !== '[role="article"]') return [];
+            return (opts.articles || []).map((aw) => ({
+              getBoundingClientRect() { return { width: aw, height: 400, left: 0, right: aw }; },
+            }));
+          },
+        };
+      }
       const l = this.querySelectorAll(sel);
       return l.length ? l[0] : null;
     },
@@ -105,7 +121,7 @@ function world(cfg, opts) {
   const win = { visualViewport: { scale: opts.scale == null ? 1 : opts.scale }, screen: { width: opts.screenWidth == null ? 1080 : opts.screenWidth } };
   const body = 'var innerWidth = __iw();\n' +
     'function shellPad() { __pad(); }\n' +
-    'function getComputedStyle() { return { position: "static" }; }\n' +
+    'function getComputedStyle(el) { return { position: (el && el.__fixed) ? "fixed" : "static" }; }\n' +
     'var __reel = false; function onReelPath() { return __reel; } function onVideoPage() { return false; }\n' +
     block + '\nreturn { zoom: function () { innerWidth = __iw(); pageZoom(); }, meta: function () { return pzMeta; }, base: function () { return pzBase; },' +
     ' w: function () { return pzW; }, nat: function () { return pzNat; }, set: function () { return pzSet; },' +
@@ -281,6 +297,29 @@ function world(cfg, opts) {
   const w = world({ pz: 100 }, { innerWidth: 360, need: 360, blocks: [{ w: 700, h: 900 }] });
   w.api.zoom();
   check('a very wide page stops at the 65% floor', w.api.w() === Math.round(360 / 0.65), 'w=' + w.api.w());
+}
+
+// 20. The feed is fitted to its own column, not to the widest block anywhere on the page. His
+//     2026-12-26 report: the fit was taking 760 on a 360 screen, so the posts were tiny and the
+//     column was still cut.
+{
+  const w = world({ pz: 100 }, { need: 360, feed: 500, articles: [500], blocks: [{ w: 760, h: 600 }] });
+  w.api.zoom();
+  const m = w.api.meta();
+  check('the feed is laid out at its own column, not at the widest block on the page',
+    m && m.getAttribute('content') === 'width=500, initial-scale=0.72', m && m.getAttribute('content'));
+}
+
+// 21. A fixed panel wider than the 65% floor is fitted on its own width. His screenshot: the floor
+//     fitted the page to 554 while the panel is laid out for 760, its rows re-wrapped, and the last
+//     ones were cut with no way to scroll to them.
+{
+  const w = world({ pz: 100 }, { need: 360, blocks: [{ w: 760, h: 1200, fixed: true }] });
+  w.api.zoom();
+  const m = w.api.meta();
+  const want = 'width=760, initial-scale=' + Math.round((360 / 760) * 1000) / 1000;
+  check('a fixed panel is fitted to its own width, floor or not',
+    m && m.getAttribute('content') === want, m && m.getAttribute('content'));
 }
 
 const pass = results.filter(Boolean).length;

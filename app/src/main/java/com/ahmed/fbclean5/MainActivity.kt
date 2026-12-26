@@ -2952,8 +2952,6 @@ class MainActivity : Activity(), ShellView.Callbacks {
 
     override fun onShellMessages() = shellGo(Shell.MESSAGES)
 
-    override fun onShellNotifications() = shellGo(Shell.NOTIFY_URL)
-
     /** One navigation from the shell, with the same "do not reload the page you are on" rule. */
     private fun shellGo(url: String) {
         if (Shell.samePage(url, web.url)) return

@@ -1,5 +1,46 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.3.6 (vc41) — the posts arrive whole, Saved takes the Alerts tab, and the panel he could not scroll
+
+His 2026-12-26 report on 1.3.5 — `img[nat=1585x2048 box=426x550 par=426x550 of=cover iw=418 cut=1]`,
+the ALMASRIA STEEL ad still on screen (`ads[m=0] s=32`), his screenshot of the Menu page, and his
+instruction «ركز على تظبيط المنشورات».
+
+**The feed is fitted to its own column, not to the widest block on the page.** Until now the fit took
+the widest block anywhere on the page and that came back 760 on a 360 screen, so the whole page was
+drawn at 47% (1.3.3/1.3.4) or clipped at the 65% floor (1.3.5). Facebook's column is about 500 px:
+`feedColumn()` measures `[role="feed"]` and the widest article inside it, and that number is the fit.
+Nothing else on the page gets a vote. A new address also resets the measurement, so one wide page
+visited once cannot leave the feed fitted to a stranger's width for the rest of the session.
+
+**A post's photo is never cut.** His report has the box 8 px wider than the page (`426` against
+`iw=418`) and the image drawn `cover`. Two rules, images only, inside a post: the box never runs past
+the page, and the image keeps its own shape inside whatever box Facebook gives it -
+`max-width:100%`, `height:auto`, `object-fit:contain`. A video is not touched: the feed video is the
+app's own fit engine's business (LESSONS).
+
+**The ad was labelled "Ad", and nothing looked for that word.** Facebook's current label in the feed is
+a short element whose whole text is `Ad` (or `إعلان`), not `Sponsored`. It is matched as the WHOLE text
+of a short element in the post's header, never as a word inside the post - his rule of 2026-12-22 that
+a post which only looks like an ad is never hidden still stands.
+
+**Saved replaces Alerts in the bar** (his instruction, 2026-12-26): Home, Search, Messages, Saved, Menu.
+`https://www.facebook.com/saved/` is the page its own Menu row opens. The notifications page is
+untouched and still opens from a notification or a link; it simply lights no tab, like `/watch/`. No
+badge or counter existed anywhere in the shell (checked, not assumed), so there was nothing to remove.
+
+**The Menu page whose last rows he could not reach.** The page he photographed is Facebook's own
+`/menu`, and the floor was fitting the page to 554 px while the panel is laid out for 760: its rows
+re-wrapped, grew taller than the screen, and the last ones were cut with no way to scroll to them. A
+fixed panel wider than the page is now fitted on its own width, so its rows keep the shape Facebook
+gave them.
+
+**Two new numbers in the report**, so the next one decides instead of guessing: `feed[col= arts= over=]`
+(the column the fit used, and how many posts run past the screen) and
+`panel[ch= sh= top= max=]` (the fixed panel's window, its content, and how far it can still scroll).
+
+Checked: build, signature, version, unit tests, page harnesses. Not checked: his phone.
+
 ## 1.3.5 (vc40) — a merge that shows it is working, and a reel that keeps the phone's width
 
 His 2026-12-26 report on 1.3.3 (a reel) and his question «التنزيل واقف ليه».

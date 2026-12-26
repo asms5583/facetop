@@ -27,7 +27,6 @@ class ShellView(private val a: Activity, private val cb: Callbacks) {
         fun onShellTab(id: String)
         fun onShellSearch()
         fun onShellMessages()
-        fun onShellNotifications()
         fun onShellLogo()
     }
 
@@ -142,7 +141,7 @@ class ShellView(private val a: Activity, private val cb: Callbacks) {
                     Shell.HOME -> R.drawable.ic_shell_home
                     Shell.SEARCH -> R.drawable.ic_shell_search
                     Shell.MESSAGES_ID -> R.drawable.ic_shell_chat
-                    Shell.NOTIFY -> R.drawable.ic_shell_bell
+                    Shell.SAVED -> R.drawable.ic_shell_saved
                     else -> R.drawable.ic_shell_menu
                 }
             )
