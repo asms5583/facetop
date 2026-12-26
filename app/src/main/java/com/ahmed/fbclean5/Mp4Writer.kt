@@ -47,7 +47,7 @@ object Mp4Writer {
         }
     }
 
-    fun write(out: File, tracks: List<Track>) {
+    fun write(out: File, tracks: List<Track>, onBytes: ((Long) -> Unit)? = null) {
         require(tracks.isNotEmpty())
         val recs = tracks.map { Rec(it) }
         recs.forEach { it.advance() }
@@ -61,6 +61,7 @@ object Mp4Writer {
             f.writeInt(0) // size placeholder
             f.write("mdat".toByteArray())
             var pos = f.filePointer
+            var lastReport = 0L
             while (true) {
                 var pick: Rec? = null
                 for (r in recs) {
@@ -75,6 +76,9 @@ object Mp4Writer {
                 r.offsets.add(pos)
                 if (s.sync) r.syncs.add(r.sizes.size)
                 pos += s.data.size
+                // His 2026-12-26 report: the merge sat at one number while 42 MB were copied through
+                // this loop, so a working download looked stopped. Every 2 MB is reported.
+                if (onBytes != null && pos - lastReport >= 2L * 1024 * 1024) { lastReport = pos; onBytes(pos) }
                 r.advance()
             }
             val mdatSize = pos - mdatStart

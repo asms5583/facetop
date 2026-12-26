@@ -2519,7 +2519,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
             "pg[js=$pageJsN bye=$byePhN/$byeUlN/$byeBuN frz=$frzN/$rsN jsr=guard/$jsrState/$jsrN hist=hp$hpN/hr$hrN/hb$hbN/hg$hgN/hf$hfN] " +
             "at[pause=$atPause resume=$atResume nav=$atNav] " +
             "tap[swallow=" + ((web as? FbWebView)?.swallowed ?: 0) + " vnav=" + videoTapN + "] batt=" + (if (keepAlive) 1 else 0) + " shell[" + (if (shellOn) "on" else "off") + " tab=$shellTab taps=$tabN] fab[off] restore=$restoreState cold[$coldMode] log[n=" + Log.lineCount(this) + "] cc[" + lastCollect + "] blk=${blockedN.get()} menu[inset=${menuInsetDp}dp src=$menuSrc] pl[src=$layerSrc] " +
-            "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify}] dlwhy[$lastDlWhy] " + hostBit +
+            "dl[mux=${DownloadService.lastMux} verify=${DownloadService.lastVerify} saved=${DownloadService.lastSaved}] dlwhy[$lastDlWhy] " + hostBit +
             "videos=${Sniffer.allVideos().size} manifests=${Manifests.count()} " +
             "matched=${Sniffer.allVideos().take(4).count { Manifests.findFor(Manifests.pathOf(it.url)) != null }} " +
             "progressive=${Sniffer.allVideos().count { it.progressive }} audioSeen=${Sniffer.audioCount()} codecs[${Manifests.codecSummary()}] pick[$lastPick]"

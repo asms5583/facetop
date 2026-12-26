@@ -31,6 +31,8 @@ class DownloadService : Service() {
          */
         @Volatile var lastMux = "none"
         @Volatile var lastVerify = "none"
+        /** How the last save into the gallery ended: ok, or the reason it did not. In the report. */
+        @Volatile var lastSaved = "none"
 
         /** True while a download is in flight, so the screen can refuse a second tap itself. */
         fun isBusy(): Boolean = running.get()
@@ -202,7 +204,13 @@ class DownloadService : Service() {
                 throw e
             }
         }
-        val uri = save(out, "FB_$t.mp4", "video/mp4", true)
+        val uri = try {
+            save(out, "FB_$t.mp4", "video/mp4", true).also { lastSaved = "ok" }
+        } catch (e: Exception) {
+            // The last step is the one that decides whether he has a file: say it in the report.
+            lastSaved = "err:" + (e.message ?: e.javaClass.simpleName).take(40)
+            throw e
+        }
         // He asked for this one download to be compressed: do it while the original is still whole
         // and in the gallery, and only replace it when the smaller copy has checked out.
         if (cmp) compress(out, uri, t)
@@ -279,10 +287,20 @@ class DownloadService : Service() {
                 byteArrayOf(((2 shl 3) or (idx shr 1)).toByte(), (((idx and 1) shl 7) or (ch shl 3)).toByte())
             }
             val rot = if (vf.containsKey(android.media.MediaFormat.KEY_ROTATION)) vf.getInteger(android.media.MediaFormat.KEY_ROTATION) else 0
+            // The merge is a sample-by-sample copy of both files, and on a 42 MB reel it takes long
+            // enough that a notification frozen at one number reads as a stopped download. 92% is the
+            // merge's own band, and it fills in as the bytes are written.
+            val totalBytes = (video.length() + audio.length()).coerceAtLeast(1L)
             Mp4Writer.write(out, listOf(
                 Mp4Writer.Track(true, ExReader(vEx), vf.getInteger(android.media.MediaFormat.KEY_WIDTH),
                     vf.getInteger(android.media.MediaFormat.KEY_HEIGHT), rot, codec = vc),
-                Mp4Writer.Track(false, ExReader(aEx), sampleRate = rate, channels = ch, csd = csd)))
+                Mp4Writer.Track(false, ExReader(aEx), sampleRate = rate, channels = ch, csd = csd)),
+                onBytes = { done ->
+                    try {
+                        val pct = 92 + (done * 6 / totalBytes).toInt().coerceIn(0, 6)
+                        nm.notify(1, note("Merging audio and video… $pct%", pct))
+                    } catch (_: Exception) {}
+                })
         } finally {
             vEx.release(); aEx.release()
         }

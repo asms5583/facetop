@@ -11,8 +11,8 @@ android {
         applicationId = "com.ahmed.facetwo"
         minSdk = 29
         targetSdk = 34
-        versionCode = 39
-        versionName = "1.3.4"
+        versionCode = 40
+        versionName = "1.3.5"
     }
 
     // The signing key lives OUTSIDE the project, in private storage on the build machine, so every

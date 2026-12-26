@@ -1,5 +1,33 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.3.5 (vc40) — a merge that shows it is working, and a reel that keeps the phone's width
+
+His 2026-12-26 report on 1.3.3 (a reel) and his question «التنزيل واقف ليه».
+
+**The download was not stopped.** `dl=2/2/0/0/0/0KB` - two streams started, two finished, none failed -
+and `verify=tracks=2 v=vp9:194933ms a=mp4a-latm:194932ms bytes=42154702 ok`: a complete 194.9 s file
+with both tracks that passed the read-back check. `mux=none` was misread: a VP9 reel does not go
+through the platform muxer, it goes through the hand-written `Mp4Writer`, and that path never set
+`lastMux`. The 42 MB against an estimate of 76.7 MB is not a truncation - the duration is whole.
+What made it look stopped is that the merge copies 42 MB sample by sample with the notification frozen
+at one number. So: `Mp4Writer.write` now reports every 2 MB and the merge's band (92-98%) fills in, the
+completion notification already carries Open, and the report says `saved=ok` or `saved=err:…` for the
+step that actually decides whether he has a file.
+
+**The page width on a reel.** `pz[pzw=760 natw=760 base=360]` - the reel page was measured at the
+760 px cap on a 360 px screen. A reel is one full-screen player, not a desktop column: there the page
+keeps the phone's own width and the app's own fit sizes the player, exactly as it did before this work.
+Every other page also stops at a floor of 65% rather than being shrunk to where nothing reads.
+
+**Two things I had listed that are not bugs** - checked against the report rather than assumed:
+- The three `loading...` labels are Facebook's own buttons (`lbl=` is the label scan, not our UI).
+- `vtap took=0:novid` was correct: the tap was at x=726 in a 760 px page and the picture ends at 616,
+  so the finger was beside the video, not on it.
+
+Checked: 24/24 page-zoom checks (a reel page is not widened; a very wide page stops at the floor),
+19/19 harnesses, 156 unit tests, 0 failures. Version 1.3.5, `versionCode 40`, signed with the Face Two
+key. Not checked on his phone.
+
 ## 1.3.4 (vc39) — the width was never a scale in a WebView
 
 His 2026-12-25 report on 1.3.3: «المنشورات بقت أكبر ومقصوصة أكتر». `inner=500` with no scale.

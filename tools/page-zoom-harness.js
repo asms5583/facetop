@@ -106,8 +106,10 @@ function world(cfg, opts) {
   const body = 'var innerWidth = __iw();\n' +
     'function shellPad() { __pad(); }\n' +
     'function getComputedStyle() { return { position: "static" }; }\n' +
+    'var __reel = false; function onReelPath() { return __reel; } function onVideoPage() { return false; }\n' +
     block + '\nreturn { zoom: function () { innerWidth = __iw(); pageZoom(); }, meta: function () { return pzMeta; }, base: function () { return pzBase; },' +
-    ' w: function () { return pzW; }, nat: function () { return pzNat; }, set: function () { return pzSet; } };';
+    ' w: function () { return pzW; }, nat: function () { return pzNat; }, set: function () { return pzSet; },' +
+    ' reel: function (on) { __reel = !!on; } };';
   const fn = new Function('window', 'document', 'C', '__iw', '__pad', 'devicePixelRatio', body);
   const api = fn(win, doc, cfg, () => state.innerWidth, () => {}, 3);
   return { api, doc, docEl, state, head };
@@ -173,7 +175,8 @@ function world(cfg, opts) {
   check('the layout is never narrower than the screen', w.api.w() === 360, 'w=' + w.api.w());
   const w2 = world({ pz: 100 }, { need: 2000 });
   w2.api.zoom();
-  check('one stray wide element cannot shrink the page to nothing', w2.api.w() === 760, 'w=' + w2.api.w());
+  check('one stray wide element cannot shrink the page to nothing',
+    w2.api.w() === Math.round(360 / 0.65), 'w=' + w2.api.w());
 }
 
 // 6. No oscillation: once the page is widened, later passes keep the same width and write nothing.
@@ -263,6 +266,21 @@ function world(cfg, opts) {
   w.state.innerWidth = 500;
   w.api.zoom();
   check('a change under 24 px is not written', w.state.writes === 1, 'writes=' + w.state.writes);
+}
+
+// 15. A reel or a video page is one full-screen player: the page keeps the phone's width there.
+{
+  const w = world({ pz: 100 }, { innerWidth: 360, need: 360, blocks: [{ w: 700, h: 900 }] });
+  w.api.reel(true);
+  w.api.zoom();
+  check('a reel page is not widened', w.api.w() === 360, 'w=' + w.api.w());
+}
+
+// 16. The floor: no page is ever drawn below 65% of the screen.
+{
+  const w = world({ pz: 100 }, { innerWidth: 360, need: 360, blocks: [{ w: 700, h: 900 }] });
+  w.api.zoom();
+  check('a very wide page stops at the 65% floor', w.api.w() === Math.round(360 / 0.65), 'w=' + w.api.w());
 }
 
 const pass = results.filter(Boolean).length;

@@ -1458,11 +1458,15 @@
         var want = Math.round(Math.max(pzNat, pzBase / k));
         if (want > PZ_MAX) want = PZ_MAX;
         if (want < pzBase) want = pzBase;
-        // A width, and no initial-scale, when the page needs more room: with an explicit
-        // initial-scale of 1 Chromium keeps the scale at 1 and the wider layout simply runs off the
-        // screen. With the width alone it fits the layout to the screen, which is the whole point -
-        // the page is laid out wider and drawn smaller, and one CSS px is one drawing unit for both
-        // the finger and the rect.
+        // A reel or a video page is ONE full-screen player, not a desktop column: there the page keeps
+        // the phone's own width and the app's own fit sizes the player, exactly as it did before this
+        // work. His 1.3.3 reel report measured a 760 px page on a 360 px screen - the widest a reel
+        // page ever needs is the screen.
+        try { if (typeof onReelPath === 'function' && (onReelPath() || onVideoPage())) want = pzBase; } catch (x) {}
+        // And never smaller than 65%: a page that would need more than that is left at the floor
+        // rather than shrunk to where nothing on it can be read.
+        var floor = Math.round(pzBase / 0.65);
+        if (want > floor) want = floor;
         // HIS 2026-12-25 REPORT, on 1.3.3: `inner=500` with no scale - the page was laid out wider and
         // drawn at 100%, so every post was BIGGER and more cut, not smaller. A width alone is not a
         // scale in an Android WebView: `loadWithOverviewMode` is off by default there, so the layout is
