@@ -1,5 +1,34 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.3.8 (vc43) — an X to leave Saved, and a return that keeps his post
+
+His 2026-12-27 note: «لازم عشان اخرج من المحفوظ ادوس رجوع او على زر هوم او البيت يعمل ريفريش اجبارى
+ويضيع مكانى», and his own suggestion: «فيه حل زى اكس للخروج من صفحة المحفوظات».
+
+**An X, only where there is something to close.** A 36 dp semi-transparent circle at the top-left,
+shown only while the route is /saved and hidden everywhere else. It does exactly what Back does - one
+code path, not two - so there is no second rule to keep in step. It appears from
+`doUpdateVisitedHistory`, which also fires for Facebook's own in-page route changes.
+
+**Back, Home and the X all keep his place.** `onBackPressed` already stepped back to the feed with
+`goBackOrForward` instead of loading it; what it did not do was survive a step that turns into a
+reload because the WebView dropped the feed document. Every path that returns to the feed now arms the
+post anchor first, with an 8 s deadline so a stale arm can never fire on a later page load.
+
+**Coming back from another app.** The only automatic reload on return is `probeAlive` (the page did
+not answer in 3 s). It now waits 4.5 s and stands down when the page is still fetching: a busy page is
+not a dead one, and reloading it is the forced refresh he reported.
+
+**What the research settled** (Frost for Facebook's `FrostWebView.onBackPressed` was read directly):
+the wrappers do what we do - `copyBackForwardList` + `goBackOrForward`, with Frost skipping repeated
+home entries. Nothing in the field does better than history stepping plus a live document. Frost's own
+tab tap *reloads* when the page is at the top, which is the behaviour he is complaining about, so it is
+not a model. The stronger method (a second WebView so the feed is never left) stays as plan B, for
+when a report shows the feed entry is genuinely missing from the history (`hist=hp/hr`).
+
+Checked: build, signature, version, 156 unit tests, 19 harnesses, 28 page-zoom checks. Not checked: his
+phone.
+
 ## 1.3.7 (vc42) — the fit follows the route, and a tab tap stops rebuilding the page
 
 His 2026-12-26 report on 1.3.6: `pzw=500 natw=500 base=418` (the feed width is right), but

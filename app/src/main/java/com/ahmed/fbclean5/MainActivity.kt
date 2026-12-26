@@ -268,6 +268,10 @@ class MainActivity : Activity(), ShellView.Callbacks {
     private var lastRendererLossAt = 0L   // elapsedRealtime of the last renderer loss, 0 = never
     private var lastRetryAt = 0L          // elapsedRealtime of the last automatic retry
     private var restoreAnchor = ""
+    // How long an armed anchor may wait for a page to finish. Without it, an anchor armed for a return
+    // that never reloaded would fire on the NEXT page load and jump him to an old post.
+    private var restoreUntil = 0L
+    private var backChip: android.widget.TextView? = null
     /** True when the battery restriction is off for this app: the report says which state he is in. */
     private var keepAlive = false
 
@@ -355,13 +359,16 @@ class MainActivity : Activity(), ShellView.Callbacks {
      * reload it once, with the saved place armed so he lands where he was. A slow page that does
      * answer is never touched, which is the rule that stopped the reloads he complained about.
      */
-    private fun probeAlive(deadlineMs: Long = 3000) {
+    private fun probeAlive(deadlineMs: Long = 4500) {
         if (loadingNow) return
         val answered = java.util.concurrent.atomic.AtomicBoolean(false)
         val atUrl = web.url
         try { web.evaluateJavascript("1", { answered.set(true) }) } catch (_: Exception) { return }
         web.postDelayed({
             if (answered.get() || isFinishing || isDestroyed || !resumed) return@postDelayed
+            // A page that is still fetching is busy, not dead: reloading it here is the forced
+            // refresh he reported on coming back.
+            if (loadingNow) return@postDelayed
             if (web.url != atUrl) return@postDelayed
             resumeDeadN++
             resumeReloadN++
@@ -694,6 +701,29 @@ class MainActivity : Activity(), ShellView.Callbacks {
         fabLp = lp
         frame.addView(fab, lp)
 
+        // His own suggestion, 2026-12-27: «فيه حل زى اكس للخروج من صفحة المحفوظات». A small X at the
+        // top-left, shown only while he is on /saved, and it does exactly what Back does - one path,
+        // not two. Semi-transparent so the page still reads through it, and it swallows only its own
+        // 36 dp circle: every other tap reaches the page.
+        val x = TextView(this).apply {
+            backChip = this
+            text = "✕"
+            textSize = 15f
+            setTextColor(0xFFFFFFFF.toInt())
+            gravity = android.view.Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0xCC000000.toInt())
+            }
+            isClickable = true
+            setOnClickListener { onBackPressed() }
+        }
+        x.visibility = View.GONE
+        val xlp = android.widget.FrameLayout.LayoutParams((36 * d).toInt(), (36 * d).toInt(),
+            android.view.Gravity.START or android.view.Gravity.TOP)
+        xlp.setMargins((8 * d).toInt(), (8 * d).toInt(), 0, 0)
+        frame.addView(x, xlp)
+
         // The app's own chrome. It is added after the page, so it draws over it, and it is the last
         // word on what a tap in its own area means: nothing reaches the page underneath.
         shellOn = sp.getBoolean("shell", true)
@@ -972,7 +1002,10 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 fabWhy = "nav"
                 if (url != null) { lastUrl = url; pageKey = keyOf(url) }
                 shellTab = Shell.activeFor(url).ifEmpty { "-" }
-                runOnUiThread { try { shell?.setActive(Shell.activeFor(url)) } catch (_: Exception) {} }
+                runOnUiThread {
+                    try { shell?.setActive(Shell.activeFor(url)) } catch (_: Exception) {}
+                    updateBackChip()
+                }
                 // harvest.js is not injected here: at onPageStarted the document is empty, so there is
                 // nothing to harvest and the script was parsed for nothing. onPageFinished injects it
                 // once, when the page is actually there.
@@ -994,6 +1027,9 @@ class MainActivity : Activity(), ShellView.Callbacks {
                 // when clean.js is not in the new document.
                 histN++
                 maybeCurtain()
+                // The one callback that also fires for a route change inside the page (Facebook's own
+                // pushState), so the X appears the moment he is on /saved and leaves with it.
+                try { updateBackChip() } catch (_: Exception) {}
                 histReload = if (isReload) 1 else 0
                 histClass = classOf(keyOf(url))
                 try {
@@ -1072,12 +1108,16 @@ class MainActivity : Activity(), ShellView.Callbacks {
                     view.evaluateJavascript("window.__fbcScan&&window.__fbcScan();", null)
                 }
                 if (batchState.isNotEmpty()) { try { batchOnFinished(url) } catch (_: Exception) {} }
-                if (fb && restorePending) {
+                if (fb && restorePending && android.os.SystemClock.elapsedRealtime() <= restoreUntil) {
                     restorePending = false
                     restoreOnResume = false   // the launch restore covers this one; never both
                     restoreState = "pending"
                     val json = JSONObject.quote(restoreAnchor)
                     view.evaluateJavascript("window.__fbcRestore&&window.__fbcRestore(JSON.parse($json));", null)
+                } else if (fb && restorePending) {
+                    // Armed for a return that never reloaded: the deadline has passed, so the anchor
+                    // is dropped rather than jumping him to an old post on some later page.
+                    restorePending = false
                 } else if (fb && restoreOnResume) {
                     fireResumeRestore()
                 }
@@ -2909,6 +2949,10 @@ class MainActivity : Activity(), ShellView.Callbacks {
             }
             return
         }
+        // Wherever this lands, the feed is told where he was: a step back that turns into a reload
+        // (the WebView may have dropped the feed document) then still opens on his post instead of
+        // the top of the feed.
+        armFeedRestore()
         if (plan.steps < 0 && web.canGoBackOrForward(plan.steps)) web.goBackOrForward(plan.steps)
         else { homeN++; atNav = snap(); web.loadUrl(Cfg.HOME) }
     }
@@ -2991,8 +3035,16 @@ class MainActivity : Activity(), ShellView.Callbacks {
         try {
             restoreAnchor = savedAnchors()
             restorePending = restoreAnchor.isNotEmpty()
+            restoreUntil = android.os.SystemClock.elapsedRealtime() + 8000
             restoreOnResume = false
         } catch (_: Exception) {}
+    }
+
+    /** The X is for /saved: anywhere else there is nothing to close. */
+    private fun updateBackChip() {
+        val v = backChip ?: return
+        val show = try { Shell.activeFor(web.url) == Shell.SAVED } catch (_: Exception) { false }
+        v.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     override fun onShellLogo() = shellGo(Cfg.HOME)
