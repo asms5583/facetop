@@ -271,6 +271,13 @@ class MainActivity : Activity(), ShellView.Callbacks {
     // How long an armed anchor may wait for a page to finish. Without it, an anchor armed for a return
     // that never reloaded would fire on the NEXT page load and jump him to an old post.
     private var restoreUntil = 0L
+    /**
+     * This process's own id, written into the saved state. A bundle that comes back carrying a
+     * different one was restored after Android killed the process, not after the screen was rebuilt,
+     * and the report says which of the two it was instead of calling both an activity rebuild.
+     */
+    private val procId: String = Integer.toHexString(android.os.Process.myPid()) + "." +
+        Integer.toHexString((System.nanoTime() and 0xFFFFFF).toInt())
     private var backChip: android.widget.TextView? = null
     /** True when the battery restriction is off for this app: the report says which state he is in. */
     private var keepAlive = false
@@ -314,6 +321,22 @@ class MainActivity : Activity(), ShellView.Callbacks {
     // app had to step back off one.
     private var shimOpenN = 0
     private var shimBackN = 0
+
+    /**
+     * The one place a restore is armed: the anchor, the pending flag and its deadline move together.
+     * Four paths used to set the first two by hand - a cold start, a screen Android rebuilt, the
+     * dead-page probe and a lost renderer - and none of them set the deadline, so the document that
+     * followed them dropped the post: his place came back from Back and Home only. Each path now calls
+     * this with the deadline its own page needs: [RESTORE_COLD_MS] when the page is built from nothing,
+     * [RESTORE_RETURN_MS] when it is already there.
+     */
+    private fun armRestore(deadlineMs: Long) {
+        restoreAnchor = savedAnchors()
+        restorePending = restoreAnchor.isNotEmpty()
+        restoreUntil = if (restorePending)
+            restoreDeadline(android.os.SystemClock.elapsedRealtime(), deadlineMs) else 0L
+        restoreOnResume = false
+    }
 
     /** The one resume restore: the saved post, else the saved place, else nothing. Runs once. */
     private fun fireResumeRestore() {
@@ -372,9 +395,8 @@ class MainActivity : Activity(), ShellView.Callbacks {
             if (web.url != atUrl) return@postDelayed
             resumeDeadN++
             resumeReloadN++
-            restoreAnchor = savedAnchors()
-            restorePending = restoreAnchor.isNotEmpty()
-            restoreOnResume = false
+            // The reload builds the document from nothing, so it gets the cold deadline.
+            armRestore(RESTORE_COLD_MS)
             restoreState = "resume/reload"
             atNav = snap()
             try { web.reload() } catch (_: Exception) {}
@@ -776,10 +798,11 @@ class MainActivity : Activity(), ShellView.Callbacks {
         val bgAt = sp.getLong("bgAt", 0L)
         val away = if (bgAt > 0) System.currentTimeMillis() - bgAt else Long.MAX_VALUE
         if (savedInstanceState != null && savedInstanceState.containsKey("fbcUrl")) {
-            // Same process, the screen was rebuilt: put the page and its history back, and clean.js
-            // puts the reader back on the post he was reading.
-            returnMode = "activity"
-            restorePending = restoreAnchor.isNotEmpty()
+            // The screen was rebuilt: put the page and its history back, and clean.js puts the reader
+            // back on the post he was reading. The process id in the bundle is what tells a rebuild
+            // from a kill - Android hands a bundle back in both cases.
+            returnMode = if (sameProcess(savedInstanceState.getString("fbcProc"), procId)) "activity" else "process"
+            armRestore(RESTORE_COLD_MS)
             web.restoreState(savedInstanceState)
             if (web.url == null) web.loadUrl(savedInstanceState.getString("fbcUrl") ?: Cfg.HOME)
         } else if (bgAt > 0 && away < 10 * 60 * 1000) {
@@ -787,7 +810,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
             // he was reading is loaded again rather than the feed, and the saved post still brings him
             // back to his place inside it.
             returnMode = "cold"
-            restorePending = restoreAnchor.isNotEmpty()
+            armRestore(RESTORE_COLD_MS)
             val saved = sp.getString("lastUrl", null)
             val target = if (saved != null && Cfg.isFacebook(saved) && !Shim.isShim(saved)) saved else null
             if (target != null) {
@@ -1420,8 +1443,8 @@ class MainActivity : Activity(), ShellView.Callbacks {
         // The page's process died, so the page comes back fresh: remember the post that was on
         // screen and put the reader back on it instead of the top of the feed.
         returnMode = "renderer"
-        restoreAnchor = savedAnchors()
-        restorePending = restoreAnchor.isNotEmpty()
+        // A new renderer builds the page from nothing: the same cold deadline as a cold start.
+        armRestore(RESTORE_COLD_MS)
         if (!resumed) {
             // He is in another app: loading the whole feed now is work nobody sees, and the page
             // would be loaded again the moment he comes back. Wait for the screen.
@@ -1474,6 +1497,9 @@ class MainActivity : Activity(), ShellView.Callbacks {
         super.onSaveInstanceState(outState)
         web.saveState(outState)
         outState.putString("fbcUrl", web.url ?: Cfg.HOME)
+        // Which process wrote this bundle: a different id on the way back means Android killed the
+        // process, and the report can say so instead of reporting every return as an activity rebuild.
+        outState.putString("fbcProc", procId)
     }
 
     // ---------- blank / failed page recovery ----------
@@ -2550,7 +2576,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
             "atResume:$resumeSurf now:att=${if (web.isAttachedToWindow) 1 else 0} vis=${web.visibility} " +
             "layer=${web.layerType} focus=${if (web.hasWindowFocus()) 1 else 0} " +
             "shown=${if (web.isShown) 1 else 0} winVis=${window.decorView.visibility}] "
-        val base = "Face Two report ${info.versionName} (vc${info.longVersionCode}): $resumeBit back=$returnMode " +
+        val base = "Face Two report ${info.versionName} (vc${info.longVersionCode}): $resumeBit back=$returnMode proc=$procId " +
             "life[create=$createN rend=$rendN bg=$bgN fsGone=$fullscreenLossN load=$loadN fin=$finN commit=$commitN docs=$docSeenN docAge=${docAge}ms " +
             "reloads[m$reloadMenuN,p$reloadPanelN,r$reloadResumeN,s$reloadSettingsN,n$reloadNowN] auto=$autoRefreshN home=$homeN " +
             "panel=$panelAtResume dialog=$dialogN/$dialogKind] " +
@@ -3032,12 +3058,7 @@ class MainActivity : Activity(), ShellView.Callbacks {
 
     /** The feed comes back on the post he left, not at the top of it. */
     private fun armFeedRestore() {
-        try {
-            restoreAnchor = savedAnchors()
-            restorePending = restoreAnchor.isNotEmpty()
-            restoreUntil = android.os.SystemClock.elapsedRealtime() + 8000
-            restoreOnResume = false
-        } catch (_: Exception) {}
+        try { armRestore(RESTORE_RETURN_MS) } catch (_: Exception) {}
     }
 
     /** The X is for /saved: anywhere else there is nothing to close. */

@@ -1,5 +1,34 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.3.9 (vc44) — every way back keeps his post, and a kill is told apart from a rebuild
+
+Claude's read of 1.3.8 (2026-12-31, pasted by Ahmed) found the real bug in the restore: `onPageFinished`
+restores the anchor only while `now <= restoreUntil`, and `restoreUntil` was set in one place,
+`armFeedRestore`. A cold start, a screen Android rebuilt, the dead-page probe and a lost renderer all set
+`restorePending` and left the deadline at 0, so the document that followed each of them dropped the post.
+His place came back from Back and Home and nowhere else, and "the position is restored on a cold start"
+was not true in 1.3.8.
+
+- **One arming function.** `armRestore(deadlineMs)` sets the anchor, the pending flag and the deadline
+  together, and every path calls it: Back and Home (8 s, `RESTORE_RETURN_MS`), a cold start, a rebuilt
+  screen, the probe's reload and a new renderer (30 s, `RESTORE_COLD_MS`). The rule itself lives in
+  `Restore.kt` as pure functions, so it is tested apart from the Activity.
+- **30 s, not 8, when the page is built from nothing.** A cold Facebook load on mobile data outlasts a
+  warm one; falling back to the feed while his page is still coming is the lost place this change is for.
+- **A process id in the saved state.** `fbcProc` is written into the bundle and compared on the way back:
+  Android hands a bundle to a killed process too, so every return used to be reported as `back=activity`.
+  It is now `back=activity` when the id matches and `back=process` when it does not, and the report
+  carries `proc=` for the process that is answering. A bundle written by an older build has no id and is
+  reported as `process`, not guessed as a rebuild.
+- Not touched: the download path, the ads rule, Saved, the X, back-to-feed, the page layer.
+
+Checked: build, signature (certificate `dc0296...4ba2`, the key already on his phone), version, 162 unit
+tests (6 new in `RestoreTest`), 19 page harnesses. Not checked: his phone.
+
+A note on the new test: on 1.3.8's source `RestoreTest` does not compile, because the arming rule it
+tests does not exist there - the four paths set two of the three fields by hand, which is the bug. The
+case it pins is the cold one: pending, deadline 0, and the post dropped.
+
 ## 1.3.8 (vc43) — an X to leave Saved, and a return that keeps his post
 
 His 2026-12-27 note: «لازم عشان اخرج من المحفوظ ادوس رجوع او على زر هوم او البيت يعمل ريفريش اجبارى
