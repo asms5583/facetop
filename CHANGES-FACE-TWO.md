@@ -1,5 +1,26 @@
 # Face Two — a second, separate app built from FaceTop 1.14.0
 
+## 1.4.0 (vc45) — the posts are found without asking for the feed marker
+
+Claude's second read (2026-12-31) of the cropped posts: his page carries no `role="feed"`, so the
+1.3.6 image rules - written as `[role="feed"] [role="article"] img` - never matched, `feedColumn()`
+returned 0, and the fit fell back to the widest block on the page, which is the wrapper that is as wide
+as the page. That width is what cuts the posts.
+
+- **The rules name the post, not the feed.** `[role="article"]` and `[data-pagelet^="FeedUnit"]` carry
+  the image rule directly, so it applies wherever the post is. Still the post's images only: the page's
+  avatars and icons sit outside an article and are not touched.
+- **The column comes from the posts when there is no marker.** With no `[role="feed"]`, `feedColumn()`
+  measures the posts themselves (the widest of the first eight, capped at `PZ_MAX`) instead of returning
+  0. The wrapper is never consulted - it is as wide as the page, and that is the crop.
+- With the marker present nothing changes: the feed's own width still decides, then a wider post inside
+  it.
+- New harness `tools/post-column-harness.js` (7 cases) builds the page he reported - no feed marker,
+  posts 500 wide inside a 760 wrapper - and it fails on 1.3.9's clean.js (3 of 7) and passes on this one.
+- Not touched: the download path, the ads rule, Saved, the X, back-to-feed, the restore from 1.3.9.
+
+Checked: build, signature, version, 162 unit tests, 20 harnesses. Not checked: his phone.
+
 ## 1.3.9 (vc44) — every way back keeps his post, and a kill is told apart from a rebuild
 
 Claude's read of 1.3.8 (2026-12-31, pasted by Ahmed) found the real bug in the restore: `onPageFinished`

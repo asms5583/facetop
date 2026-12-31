@@ -87,8 +87,13 @@
   // instruction is that the whole picture is visible: the box never runs past the page, and the image
   // keeps its own shape inside whatever box Facebook gives it. Images only - a video on the feed is
   // the app's own fit engine's business and nothing here may touch it (LESSONS).
-  var FEED_MEDIA = '[role="feed"] [role="article"]{max-width:100%!important}' +
-    '[role="feed"] [role="article"] img{max-width:100%!important;height:auto!important;object-fit:contain!important}';
+  // His 2026-12-31 report on 1.3.8 is `feed[none rt=home]`: Facebook's home does not always carry
+  // [role="feed"], and every rule that hung off that marker was off with it - this one included, so the
+  // posts' photos were cropped again. The post is the article, wherever it sits, so the rule names the
+  // post and not the feed. It stays on the post's images: the page's avatars and icons are outside an
+  // article and are not touched.
+  var FEED_MEDIA = '[role="article"],[data-pagelet^="FeedUnit"]{max-width:100%!important}' +
+    '[role="article"] img,[data-pagelet^="FeedUnit"] img{max-width:100%!important;height:auto!important;object-fit:contain!important}';
   var css = 'html,body{touch-action:manipulation!important;-webkit-text-size-adjust:none!important;text-size-adjust:none!important}' + FEED_MEDIA;
   if (C.bold) css += 'html:not(.fbc-reel) body *{font-weight:700!important}';
   if (C.dark) css += 'html{filter:invert(1) hue-rotate(180deg)}img,video,picture,canvas{filter:invert(1) hue-rotate(180deg)}';
@@ -1439,12 +1444,23 @@
     var w = 0;
     try {
       var f = document.querySelector('[role="feed"]');
-      if (!f) return 0;
-      w = Math.max(w, Math.round(f.getBoundingClientRect().width), f.scrollWidth || 0);
-      var arts = f.querySelectorAll('[role="article"]');
-      for (var i = 0; i < arts.length && i < 8; i++) {
-        var r = arts[i].getBoundingClientRect();
-        if (r.width > w && r.width <= PZ_MAX) w = Math.round(r.width);
+      if (f) {
+        w = Math.max(w, Math.round(f.getBoundingClientRect().width), f.scrollWidth || 0);
+        var arts = f.querySelectorAll('[role="article"]');
+        for (var i = 0; i < arts.length && i < 8; i++) {
+          var r = arts[i].getBoundingClientRect();
+          if (r.width > w && r.width <= PZ_MAX) w = Math.round(r.width);
+        }
+        return (w > 200 && w <= PZ_MAX) ? w : 0;
+      }
+      // No marker on the page (`feed[none rt=home]`, his 2026-12-31 report): this used to return 0, and
+      // the fit then took the widest block on the page - the wrapper that is as wide as the page, which
+      // is the width that cut the posts. The posts themselves are the column; their wrapper is not.
+      var posts = document.querySelectorAll('[role="article"]');
+      if (!posts.length) posts = document.querySelectorAll('[data-pagelet^="FeedUnit"]');
+      for (var j = 0; j < posts.length && j < 8; j++) {
+        var pr = posts[j].getBoundingClientRect();
+        if (pr.width > w && pr.width <= PZ_MAX) w = Math.round(pr.width);
       }
     } catch (x) { return 0; }
     return (w > 200 && w <= PZ_MAX) ? w : 0;
